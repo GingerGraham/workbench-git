@@ -4,6 +4,13 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- **`wb tools install gh` and `wb tools install yq` on a Mac without Homebrew now say how to get it.**
+  The stop used to read only "Homebrew required on macOS" or "brew is required
+  on macOS". On a host that has workbench-distro it now names
+  `wb tools install brew`; anywhere else it links https://brew.sh.
+
 ## [1.1.1] - 2026-11-22
 
 ### Fixed
