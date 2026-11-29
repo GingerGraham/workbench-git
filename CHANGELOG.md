@@ -4,6 +4,8 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-11-29
+
 ### Changed
 
 - **`wb tools install gh` and `wb tools install yq` on a Mac without Homebrew now say how to get it.**
