@@ -11,6 +11,19 @@
 # WORKBENCH_OS/WORKBENCH_DISTRO are workbench-core Core API platform facts
 # (contracts/core-api.md), replacing the precursor's DOTFILES_OS/DOTFILES_DISTRO.
 
+# _git_brew_missing — the stop message for a macOS install
+# that needs Homebrew. `wb tools install brew` comes from workbench-distro
+# (workbench-core D134), so it is named only on a host that has it; anywhere
+# else the message links Homebrew. workbench_tools_lookup is core's own tool
+# registry lookup, and is absent when this file is sourced outside `wb tools`.
+_git_brew_missing() {
+    if command -v workbench_tools_lookup &>/dev/null && workbench_tools_lookup brew &>/dev/null; then
+        log_error "brew is required on macOS. Install it with: wb tools install brew"
+    else
+        log_error "brew is required on macOS. Install Homebrew from https://brew.sh, then run this again."
+    fi
+}
+
 # ── GitHub CLI install ────────────────────────────────────────────────────────
 
 # GitHub CLI packaging keys — confirmed against cli/cli's docs/install_linux.md
@@ -138,7 +151,7 @@ _gh-install-arch() {
 }
 
 _gh-install-mac() {
-    command -v brew &>/dev/null || { log_error "Homebrew required on macOS"; return 1; }
+    command -v brew &>/dev/null || { _git_brew_missing; return 1; }
     if command -v gh &>/dev/null; then brew upgrade gh; else brew install gh; fi
 }
 
@@ -471,7 +484,7 @@ _yq-install-arch() {
 }
 
 _yq-install-mac() {
-    command -v brew &>/dev/null || { log_error "brew is required on macOS"; return 1; }
+    command -v brew &>/dev/null || { _git_brew_missing; return 1; }
     if command -v yq &>/dev/null; then brew upgrade yq; else brew install yq; fi
 }
 
