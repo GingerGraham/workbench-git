@@ -479,6 +479,16 @@ for sh in bash zsh; do
         fail "${sh}: lazygit asset regex, capitalised name"; out
     fi
 
+    # 16c. A missing tar is named before anything is downloaded. PATH is cut
+    #      down to the stub directory plus basename, which has no tar.
+    run "${sh}" "${INSTALLERS_SH}" 'd="${HOME}/notar"; mkdir -p "${d}"; ln -sf "$(command -v basename)" "${d}/basename"; PATH="${d}:$(dirname "$(command -v curl)")"; curl() { echo "{}"; }; _wb_gh_release_asset_url() { echo "https://x/lazygit_0.44.1_linux_x86_64.tar.gz"; }; _wb_gh_asset_digest() { echo 0000000000000000000000000000000000000000000000000000000000000000; }; _wb_fetch_verified() { echo FETCHED; }; _git_gh_binary_install jesseduffield/lazygit x lazygit; echo "rc=$?"'
+    if grep -q 'lazygit: tar is required to unpack lazygit_0.44.1_linux_x86_64.tar.gz' "${WORK}/out.log" \
+        && grep -qx 'rc=1' "${WORK}/out.log" && ! grep -q FETCHED "${WORK}/out.log"; then
+        ok "${sh}: no tar on PATH: the binary helper names tar before downloading"
+    else
+        fail "${sh}: binary helper without tar"; out
+    fi
+
     # ── git.sh ───────────────────────────────────────────────────────────────
     # 17. `lg` is defined only with lazygit present.
     run "${sh}" "${GIT_SH}" 'workbench_alias_define() { echo "alias $1"; }; . "${SOURCE_UNDER_TEST}"' RUN_PATH_PREFIX="${WORK}/foreign:"
