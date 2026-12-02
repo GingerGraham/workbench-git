@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # shell/installers.sh — workbench-git
-# install-gh, install-glab, install-yq and their per-distro helpers.
+# install-gh, install-glab, install-yq, install-lazygit, install-hunk and their
+# per-distro helpers (lazygit and hunk: workbench-core D139).
 # Ported from workbench-precursor's lazy/installers-dev.sh (the gh/glab/yq
 # slice — that file split five ways across Wave C modules, per the module
 # map's own §7 call-out). _download_file_robust, _node_version_at_least and
@@ -563,4 +564,452 @@ install-yq() {
 installed-yq() {
     command -v yq &>/dev/null || return 1
     yq --version 2>/dev/null | head -1 | grep -qiE '(https://github.com/mikefarah|mikefarah)'
+}
+
+# ── Common CLI tools: lazygit and hunk (workbench-core D139) ──────────────────
+# lazygit is a terminal UI for git. hunk is a terminal diff viewer, useful
+# with git on its own. Both are installed the same way `install-neovim` and
+# `install-fzf` install theirs: the function that installs also upgrades, a
+# copy on PATH that this installer did not put there is left alone (D110),
+# and a binary is only installed when GitHub publishes a SHA-256 for it.
+
+# _git_brew_install_or_upgrade <formula>
+# `brew upgrade` can exit non-zero when the formula is already current, which
+# would read as a failed install. So an installed formula is upgraded only
+# when `brew outdated` lists it.
+_git_brew_install_or_upgrade() {
+    local formula="$1"
+    command -v brew &>/dev/null || { _git_brew_missing; return 1; }
+    if brew list --versions "${formula}" &>/dev/null; then
+        if [[ -n "$(brew outdated --quiet "${formula}" 2>/dev/null)" ]]; then
+            brew upgrade "${formula}"
+        else
+            log_info "${formula} is already up to date"
+        fi
+    else
+        brew install "${formula}"
+    fi
+}
+
+# _git_tool_is_foreign <binary> <route>
+# True when the <binary> that would run (the first on PATH) is not one this
+# installer put there (D110). <route> is how this installer installs it on
+# this host: "binary" (~/.local/bin/<binary>), "pacman" (/usr/bin and the
+# other system directories) or "brew" ($(brew --prefix)/bin). False, "not
+# foreign", also when there is no <binary> on PATH at all.
+_git_tool_is_foreign() {
+    local bin="$1" route="$2" found brew_prefix
+    found="$(command -v "${bin}" 2>/dev/null)" || return 1
+    [[ -n "${found}" ]] || return 1
+    case "${route}" in
+        binary)
+            [[ "${found}" == "${HOME}/.local/bin/${bin}" ]] && return 1
+            ;;
+        pacman)
+            case "${found}" in
+                /usr/bin/"${bin}"|/bin/"${bin}"|/usr/sbin/"${bin}"|/sbin/"${bin}") return 1 ;;
+            esac
+            ;;
+        brew)
+            brew_prefix="$(brew --prefix 2>/dev/null)"
+            [[ -n "${brew_prefix}" && "${found}" == "${brew_prefix}/bin/${bin}" ]] && return 1
+            ;;
+    esac
+    return 0
+}
+
+# _git_gh_binary_install <owner/repo> <asset-regex> <binary>
+# Installs <binary> from the latest GitHub release of <owner/repo> into
+# ~/.local/bin. <asset-regex> is matched by _wb_gh_release_asset_url and
+# must already pin OS and architecture. The asset is checked against the
+# SHA-256 GitHub publishes for it; with none published, nothing is
+# installed. Handles .tar.gz and .zip; the binary may sit in a subfolder
+# of the archive. A private copy per module (modules stand alone): see
+# workbench-shell's _shell_gh_binary_install and workbench-containers'
+# _containers_gh_binary_install.
+_git_gh_binary_install() {
+    local repo="$1" asset_re="$2" bin="$3"
+    local api_response url digest tmp_dir asset found
+
+    command -v curl &>/dev/null || { log_error "${bin}: curl is required"; return 1; }
+    if ! api_response="$(curl -fsSL "https://api.github.com/repos/${repo}/releases/latest")"; then
+        log_error "${bin}: GitHub API request failed (rate limit or network)"
+        return 1
+    fi
+    url="$(_wb_gh_release_asset_url "${api_response}" "${asset_re}")"
+    [[ -n "${url}" ]] || { log_error "${bin}: no release asset matching ${asset_re} in ${repo}"; return 1; }
+    digest="$(_wb_gh_asset_digest "${api_response}" "${url}")"
+    if [[ -z "${digest}" ]]; then
+        log_error "${bin}: no published SHA-256 for $(basename "${url}") — refusing to install"
+        return 1
+    fi
+
+    tmp_dir="$(mktemp -d)" || { log_error "${bin}: mktemp failed"; return 1; }
+    asset="$(basename "${url}")"
+    _wb_fetch_verified "${url}" "${tmp_dir}/${asset}" "${digest}" || { rm -rf "${tmp_dir}"; return 1; }
+
+    case "${asset}" in
+        *.tar.gz|*.tgz) tar -xzf "${tmp_dir}/${asset}" -C "${tmp_dir}" ;;
+        *.zip)          command -v unzip &>/dev/null && unzip -q "${tmp_dir}/${asset}" -d "${tmp_dir}" ;;
+        *)              false ;;
+    esac || { log_error "${bin}: could not unpack ${asset}"; rm -rf "${tmp_dir}"; return 1; }
+
+    found="$(command find "${tmp_dir}" -type f -name "${bin}" -perm -u+x 2>/dev/null | head -1)"
+    [[ -n "${found}" ]] || { log_error "${bin}: ${asset} has no executable named ${bin}"; rm -rf "${tmp_dir}"; return 1; }
+
+    mkdir -p "${HOME}/.local/bin"
+    install -m 755 "${found}" "${HOME}/.local/bin/${bin}" || { rm -rf "${tmp_dir}"; return 1; }
+    rm -rf "${tmp_dir}"
+    log_info "${bin} installed to ~/.local/bin/${bin} from ${repo}"
+}
+
+# ── lazygit install ───────────────────────────────────────────────────────────
+# macOS: Homebrew. Arch: the official package, when pacman has one (it tracks
+# upstream closely). Everywhere else: the verified upstream release in
+# ~/.local/bin — also on Fedora, Debian and SUSE, where a package may exist,
+# so every one of those hosts gets the same current version with no
+# third-party repo.
+
+# _git_lazygit_route — "brew", "pacman" or "binary" for this host.
+_git_lazygit_route() {
+    case "${WORKBENCH_OS}" in
+        Mac) echo brew ;;
+        Linux)
+            if [[ "${WORKBENCH_DISTRO}" == "arch" ]] && pacman -Si lazygit &>/dev/null; then
+                echo pacman
+            else
+                echo binary
+            fi
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+# _git_lazygit_asset_regex — the release asset for this host's CPU.
+# UNVERIFIED against the live release (the build container could not reach
+# api.github.com): the name is lazygit's published pattern,
+# lazygit_<version>_Linux_<x86_64|arm64>.tar.gz. Confirm it against
+# https://github.com/jesseduffield/lazygit/releases/latest before release.
+_git_lazygit_asset_regex() {
+    local arch
+    case "${WORKBENCH_ARCH}" in
+        x86_64)        arch="x86_64" ;;
+        aarch64|arm64) arch="arm64" ;;
+        *) log_error "lazygit: unsupported architecture ${WORKBENCH_ARCH}"; return 1 ;;
+    esac
+    printf '%s\n' "/lazygit_[0-9.]+_Linux_${arch}\.tar\.gz\$"
+}
+
+install-lazygit() {
+    log_info "Installing or updating lazygit..."
+    local route elevation_cmd asset_re
+    route="$(_git_lazygit_route)" || { log_error "Unsupported OS for lazygit install"; return 1; }
+
+    if _git_tool_is_foreign lazygit "${route}"; then
+        log_info "lazygit is already installed ($(command -v lazygit)) — leaving it; workbench installs only its own copy"
+        return 0
+    fi
+
+    case "${route}" in
+        brew)
+            _git_brew_install_or_upgrade lazygit || return 1
+            ;;
+        pacman)
+            elevation_cmd="$(get-elevation-command)" || return 1
+            ${elevation_cmd} pacman -S --needed --noconfirm lazygit || return 1
+            ;;
+        binary)
+            asset_re="$(_git_lazygit_asset_regex)" || return 1
+            _git_gh_binary_install jesseduffield/lazygit "${asset_re}" lazygit || return 1
+            ;;
+    esac
+
+    if ! command -v lazygit &>/dev/null; then
+        log_warn "lazygit not on PATH after install — check ~/.local/bin is in PATH"
+        return 1
+    fi
+    log_info "lazygit installed: $(lazygit --version 2>/dev/null | head -1)"
+}
+
+installed-lazygit() {
+    command -v lazygit &>/dev/null
+}
+
+# ── hunk install ──────────────────────────────────────────────────────────────
+# hunk (modem-dev/hunk) installs a folder, not one file: the upstream
+# installer's layout is ~/.hunk/bin/hunk with the bundled agent skills at
+# ~/.hunk/skills (`hunk skill path` looks there) and metadata.json beside
+# them. The release archive holds one hunkdiff-<os>-<arch>/ folder with
+# `hunk`, `skills/` and `metadata.json`. This installer lays the verified
+# archive out the way upstream's does, then links ~/.local/bin/hunk to it,
+# so `hunk update` still recognises the install. Fallback when the release
+# can't be verified here: upstream's own install.sh, with PATH editing off.
+# npm and brew are never used: npm needs Node (the module would no longer
+# stand alone), and brew would be a second owner of the same command.
+
+# _git_hunk_foreign_on_path
+# True when the hunk that would run is not one this installer put there
+# (D110). Ours: ~/.hunk/bin/hunk, and ~/.local/bin/hunk as a link to it.
+_git_hunk_foreign_on_path() {
+    local found
+    found="$(command -v hunk 2>/dev/null)" || return 1
+    [[ -n "${found}" ]] || return 1
+    case "${found}" in
+        "${HOME}/.hunk/bin/hunk") return 1 ;;
+        "${HOME}/.local/bin/hunk")
+            [[ -L "${found}" && "$(readlink "${found}")" == "${HOME}/.hunk/bin/hunk" ]] && return 1
+            ;;
+    esac
+    return 0
+}
+
+# _git_hunk_link_free
+# True when ~/.local/bin/hunk is absent or already our link, so creating the
+# link replaces nothing of someone else's. Checked before anything is
+# downloaded.
+_git_hunk_link_free() {
+    local link="${HOME}/.local/bin/hunk"
+    [[ -e "${link}" || -L "${link}" ]] || return 0
+    if [[ -L "${link}" && "$(readlink "${link}")" == "${HOME}/.hunk/bin/hunk" ]]; then
+        return 0
+    fi
+    log_error "hunk: ${link} exists and is not a link into ~/.hunk — move it aside, then run this again"
+    return 1
+}
+
+# _git_hunk_package_name — prints hunkdiff-<os>-<arch>, the release archive's
+# name without its .tar.gz, for this host. Fails for an unsupported platform
+# and, on Linux x86-64, for a CPU without SSE4.2 (hunk's x86-64 build needs
+# it). _GIT_HUNK_CPUINFO replaces /proc/cpuinfo, for tests.
+_git_hunk_package_name() {
+    local os arch cpuinfo="${_GIT_HUNK_CPUINFO:-/proc/cpuinfo}"
+    case "${WORKBENCH_OS}" in
+        Linux) os="linux" ;;
+        Mac)   os="darwin" ;;
+        *) log_error "hunk: unsupported OS ${WORKBENCH_OS}"; return 1 ;;
+    esac
+    case "${WORKBENCH_ARCH}" in
+        x86_64)        arch="x64" ;;
+        aarch64|arm64) arch="arm64" ;;
+        *) log_error "hunk: unsupported architecture ${WORKBENCH_ARCH}"; return 1 ;;
+    esac
+    # A shell running under Rosetta reports x86_64 on Apple silicon; the
+    # native arm64 build is the right one (upstream's install.sh does this too).
+    if [[ "${os}" == "darwin" && "${arch}" == "x64" ]] \
+        && [[ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" == "1" ]]; then
+        arch="arm64"
+    fi
+    if [[ "${os}" == "linux" && "${arch}" == "x64" && -r "${cpuinfo}" ]] \
+        && ! grep -qw sse4_2 "${cpuinfo}"; then
+        log_error "hunk: its Linux x86-64 build needs a CPU with SSE4.2, and ${cpuinfo} lists none — not installing"
+        return 1
+    fi
+    printf 'hunkdiff-%s-%s\n' "${os}" "${arch}"
+}
+
+# _git_hunk_place_payload <extracted-dir>
+# Moves the unpacked archive (hunk, skills/, metadata.json) into ~/.hunk the
+# way upstream's installer does: the skills tree swaps in through renames,
+# and the binary moves last, through a rename inside ~/.hunk/bin, so a hunk
+# that is running right now is never left half-written. ~/.hunk itself is
+# not emptied.
+_git_hunk_place_payload() {
+    local src="$1" payload="${HOME}/.hunk"
+    mkdir -p "${payload}/bin" || return 1
+    rm -rf "${payload}/skills.new" "${payload}/skills.old"
+    command mv "${src}/skills" "${payload}/skills.new" || return 1
+    if [[ -e "${payload}/skills" ]]; then
+        command mv "${payload}/skills" "${payload}/skills.old" || return 1
+    fi
+    command mv "${payload}/skills.new" "${payload}/skills" || return 1
+    rm -rf "${payload}/skills.old"
+    if [[ -f "${src}/metadata.json" ]]; then
+        command mv -f "${src}/metadata.json" "${payload}/metadata.json" || return 1
+    fi
+    chmod 0755 "${src}/hunk" || return 1
+    command mv -f "${src}/hunk" "${payload}/bin/hunk.new" || return 1
+    command mv -f "${payload}/bin/hunk.new" "${payload}/bin/hunk" || return 1
+}
+
+# _git_hunk_install_binary <hunkdiff-os-arch>
+# The verified release route. Shares the fetch-and-verify steps with
+# _git_gh_binary_install but installs a folder, not one binary. Needs the
+# SHA-256 GitHub publishes for the archive; without one, or on any API
+# failure, it returns non-zero and nothing is installed.
+# UNVERIFIED against the live release (the build container could not reach
+# api.github.com): the asset name hunkdiff-<linux|darwin>-<x64|arm64>.tar.gz
+# and the folder inside it come from the upstream repository's release
+# workflow and install.sh.
+_git_hunk_install_binary() {
+    local package="$1" api_response url digest tmp_dir asset
+    command -v curl &>/dev/null || { log_error "hunk: curl is required"; return 1; }
+    command -v tar  &>/dev/null || { log_error "hunk: tar is required";  return 1; }
+    if ! api_response="$(curl -fsSL "https://api.github.com/repos/modem-dev/hunk/releases/latest")"; then
+        log_error "hunk: GitHub API request failed (rate limit or network)"
+        return 1
+    fi
+    url="$(_wb_gh_release_asset_url "${api_response}" "/${package}\.tar\.gz\$")"
+    [[ -n "${url}" ]] || { log_error "hunk: no release asset ${package}.tar.gz in modem-dev/hunk"; return 1; }
+    digest="$(_wb_gh_asset_digest "${api_response}" "${url}")"
+    if [[ -z "${digest}" ]]; then
+        log_error "hunk: no published SHA-256 for $(basename "${url}")"
+        return 1
+    fi
+
+    tmp_dir="$(mktemp -d)" || { log_error "hunk: mktemp failed"; return 1; }
+    asset="$(basename "${url}")"
+    _wb_fetch_verified "${url}" "${tmp_dir}/${asset}" "${digest}" || { rm -rf "${tmp_dir}"; return 1; }
+
+    mkdir -p "${tmp_dir}/extract"
+    # One top-level hunkdiff-<os>-<arch>/ folder; stripped, as upstream's
+    # install.sh does, so hunk, skills/ and metadata.json land at the root.
+    if ! tar -xzf "${tmp_dir}/${asset}" -C "${tmp_dir}/extract" --strip-components=1; then
+        log_error "hunk: could not unpack ${asset}"
+        rm -rf "${tmp_dir}"
+        return 1
+    fi
+    if [[ ! -f "${tmp_dir}/extract/hunk" || ! -d "${tmp_dir}/extract/skills" ]]; then
+        log_error "hunk: ${asset} does not hold hunk and skills/ — the archive layout has changed upstream"
+        rm -rf "${tmp_dir}"
+        return 1
+    fi
+    _git_hunk_place_payload "${tmp_dir}/extract" || { rm -rf "${tmp_dir}"; return 1; }
+    rm -rf "${tmp_dir}"
+    log_info "hunk installed to ~/.hunk from the verified release archive (${asset})"
+}
+
+# _git_hunk_install_script
+# The fallback, used only when the verified release route did not work:
+# upstream's own install.sh, which checks the archive against the release's
+# SHA256SUMS itself. PATH editing is switched off, so no shell startup file
+# is touched. No --force: if the script finds a conflicting hunk, it
+# refuses, and so does this. HUNK_INSTALL_DIR and
+# HUNK_ALLOW_CONFLICTING_INSTALLS are cleared so an environment variable
+# can't move the install out from under the link or force past a conflict.
+_git_hunk_install_script() {
+    command -v curl &>/dev/null || { log_error "hunk: curl is required for the fallback install"; return 1; }
+    local tmp_script rc
+    if ! tmp_script="$(mktemp)"; then
+        log_error "hunk: mktemp failed — cannot create a temp file for the install script"
+        return 1
+    fi
+    if ! _download_file_robust "https://hunk.dev/install.sh" "${tmp_script}" || [[ ! -s "${tmp_script}" ]]; then
+        log_error "hunk: install script download failed or was empty"
+        rm -f "${tmp_script}"
+        return 1
+    fi
+    env -u HUNK_INSTALL_DIR -u HUNK_ALLOW_CONFLICTING_INSTALLS \
+        HUNK_NO_MODIFY_PATH=1 sh "${tmp_script}"
+    rc=$?
+    rm -f "${tmp_script}"
+    return "${rc}"
+}
+
+# ── hunk as git's difftool ────────────────────────────────────────────────────
+# The gitconfig layer (files/gitconfig) defines difftool.hunk, and selects
+# nothing. These two helpers set diff.tool for every repo. The same steps are
+# in `git-use-hunk --global` (shell/git.sh), kept as a deliberate copy: that
+# function may not be loaded in the `wb tools` process, and this file may not
+# be loaded in a shell. Change them together.
+
+# _git_hunk_difftool_command — the difftool.hunk.cmd value. hunk's own
+# `difftool` command takes the pair git passes, and the file name for the
+# title. (`hunk diff <a> <b>` would read the two as revisions.)
+_git_hunk_difftool_command() {
+    # shellcheck disable=SC2016  # $LOCAL etc. are for git to expand, not this shell
+    printf '%s\n' 'hunk difftool "$LOCAL" "$REMOTE" "$MERGED"'
+}
+
+# _git_hunk_use_global
+# Sets diff.tool=hunk in ~/.gitconfig, keeping the value it replaces in
+# workbench.previousDiffTool for `git-use-hunk --global --off`. Writes
+# difftool.hunk.cmd too when nothing defines it (the gitconfig layer skipped).
+_git_hunk_use_global() {
+    local previous
+    previous="$(git config --global --get diff.tool 2>/dev/null)"
+    if [[ -z "$(git config --global --includes --get difftool.hunk.cmd 2>/dev/null)" ]]; then
+        git config --global difftool.hunk.cmd "$(_git_hunk_difftool_command)" || return 1
+    fi
+    if [[ -n "${previous}" && "${previous}" != "hunk" ]]; then
+        git config --global workbench.previousDiffTool "${previous}" || return 1
+    fi
+    git config --global diff.tool hunk
+}
+
+# _git_hunk_offer_difftool
+# After an install, or when a hunk of someone else's is found: offers to make
+# hunk the difftool for every repo, or says how to.
+_git_hunk_offer_difftool() {
+    command -v git &>/dev/null || return 0
+    local current answer
+    current="$(git config --global --get diff.tool 2>/dev/null)"
+    [[ "${current}" == "hunk" ]] && return 0
+
+    if _wb_have_tty; then
+        _read_prompt "Use hunk for 'git difftool' in every repo? (now: ${current:-not set}) [y/N] " answer
+        case "$(_str_lower "${answer}")" in
+            y|yes)
+                if _git_hunk_use_global; then
+                    log_info "git difftool now opens hunk (diff.tool=hunk in ~/.gitconfig). Undo with: git-use-hunk --global --off"
+                    return 0
+                fi
+                log_warn "hunk: could not set diff.tool in ~/.gitconfig"
+                ;;
+        esac
+    fi
+    echo
+    echo "  To use hunk for 'git difftool':"
+    echo "    in one repo:   git-use-hunk          (run inside the repo)"
+    echo "    everywhere:    git-use-hunk --global"
+    echo "  To review all changes at once without difftool: hunk diff"
+}
+
+install-hunk() {
+    log_info "Installing or updating hunk..."
+
+    # D110: a hunk that is already first on PATH and that this function did
+    # not install (mise, Homebrew, an npm global) is left alone; `hunk update`
+    # is how it is updated.
+    if _git_hunk_foreign_on_path; then
+        log_info "hunk is already installed ($(command -v hunk)) — leaving it; 'hunk update' updates it, workbench installs only its own copy"
+        _git_hunk_offer_difftool
+        return 0
+    fi
+
+    local package route
+    package="$(_git_hunk_package_name)" || return 1
+    _git_hunk_link_free || return 1
+
+    route="the verified release archive"
+    if ! _git_hunk_install_binary "${package}"; then
+        log_warn "hunk: the verified release install did not work — trying upstream's install script (it checks the release's SHA256SUMS itself)"
+        _git_hunk_install_script || return 1
+        route="upstream's install.sh"
+    fi
+
+    if [[ ! -x "${HOME}/.hunk/bin/hunk" ]]; then
+        log_error "hunk: ${HOME}/.hunk/bin/hunk is missing after the install"
+        return 1
+    fi
+    mkdir -p "${HOME}/.local/bin" || return 1
+    ln -sf "${HOME}/.hunk/bin/hunk" "${HOME}/.local/bin/hunk" || return 1
+
+    if [[ "${WORKBENCH_OS}" == "Mac" ]] && command -v xattr &>/dev/null \
+        && ! "${HOME}/.hunk/bin/hunk" --version &>/dev/null; then
+        # The binary did not start. On macOS that is usually Gatekeeper
+        # refusing a download that is not notarized (install-neovim hits the
+        # same); clearing the quarantine attribute lets it run.
+        xattr -cr "${HOME}/.hunk"
+    fi
+
+    if ! command -v hunk &>/dev/null; then
+        log_warn "hunk not on PATH after install — check ~/.local/bin is in PATH"
+        return 1
+    fi
+    log_info "hunk installed via ${route}: $(hunk --version 2>/dev/null | head -1)"
+    _git_hunk_offer_difftool
+}
+
+installed-hunk() {
+    command -v hunk &>/dev/null
 }
