@@ -463,12 +463,20 @@ for sh in bash zsh; do
         || { fail "${sh}: Arch pacman command"; out; cat "${WORK}/calls.log"; }
 
     # 16. The release-asset regex picks the tarball for this CPU, nothing else.
-    run "${sh}" "${INSTALLERS_SH}" 'json="{\"assets\":[{\"browser_download_url\":\"https://x/lazygit_0.44.1_checksums.txt\"},{\"browser_download_url\":\"https://x/lazygit_0.44.1_Darwin_x86_64.tar.gz\"},{\"browser_download_url\":\"https://x/lazygit_0.44.1_Linux_arm64.tar.gz\"},{\"browser_download_url\":\"https://x/lazygit_0.44.1_Linux_x86_64.tar.gz\"},{\"browser_download_url\":\"https://x/lazygit_0.44.1_Linux_x86_64.tar.gz.sig\"}]}"; echo "x86=$(_wb_gh_release_asset_url "${json}" "$(_git_lazygit_asset_regex)")"; echo "arm=$(_wb_gh_release_asset_url "${json}" "$(WORKBENCH_ARCH=aarch64 _git_lazygit_asset_regex)")"'
-    if grep -qx 'x86=https://x/lazygit_0.44.1_Linux_x86_64.tar.gz' "${WORK}/out.log" \
-        && grep -qx 'arm=https://x/lazygit_0.44.1_Linux_arm64.tar.gz' "${WORK}/out.log"; then
-        ok "${sh}: the lazygit asset regex matches only the Linux tarball for this CPU (names assumed — see UNVERIFIED note)"
+    run "${sh}" "${INSTALLERS_SH}" 'json="{\"assets\":[{\"browser_download_url\":\"https://x/lazygit_0.44.1_checksums.txt\"},{\"browser_download_url\":\"https://x/lazygit_0.44.1_Darwin_x86_64.tar.gz\"},{\"browser_download_url\":\"https://x/lazygit_0.44.1_linux_arm64.tar.gz\"},{\"browser_download_url\":\"https://x/lazygit_0.44.1_linux_x86_64.tar.gz\"},{\"browser_download_url\":\"https://x/lazygit_0.44.1_linux_x86_64.tar.gz.sig\"}]}"; echo "x86=$(_wb_gh_release_asset_url "${json}" "$(_git_lazygit_asset_regex)")"; echo "arm=$(_wb_gh_release_asset_url "${json}" "$(WORKBENCH_ARCH=aarch64 _git_lazygit_asset_regex)")"'
+    if grep -qx 'x86=https://x/lazygit_0.44.1_linux_x86_64.tar.gz' "${WORK}/out.log" \
+        && grep -qx 'arm=https://x/lazygit_0.44.1_linux_arm64.tar.gz' "${WORK}/out.log"; then
+        ok "${sh}: the lazygit asset regex matches only the Linux tarball for this CPU (lowercase, as lazygit's goreleaser template names it)"
     else
         fail "${sh}: lazygit asset regex"; out
+    fi
+
+    # 16b. Releases before the template dropped the capital still match.
+    run "${sh}" "${INSTALLERS_SH}" 'json="{\"assets\":[{\"browser_download_url\":\"https://x/lazygit_0.40.2_Linux_x86_64.tar.gz\"}]}"; echo "old=$(_wb_gh_release_asset_url "${json}" "$(_git_lazygit_asset_regex)")"'
+    if grep -qx 'old=https://x/lazygit_0.40.2_Linux_x86_64.tar.gz' "${WORK}/out.log"; then
+        ok "${sh}: the lazygit asset regex also matches the older capitalised name"
+    else
+        fail "${sh}: lazygit asset regex, capitalised name"; out
     fi
 
     # ── git.sh ───────────────────────────────────────────────────────────────

@@ -686,10 +686,10 @@ _git_lazygit_route() {
 }
 
 # _git_lazygit_asset_regex — the release asset for this host's CPU.
-# UNVERIFIED against the live release (the build container could not reach
-# api.github.com): the name is lazygit's published pattern,
-# lazygit_<version>_Linux_<x86_64|arm64>.tar.gz. Confirm it against
-# https://github.com/jesseduffield/lazygit/releases/latest before release.
+# The name comes from lazygit's .goreleaser.yml: lazygit_<version>_<os>_<arch>.tar.gz,
+# arch x86_64 or arm64. The template does not capitalise the OS, so a current
+# release says "linux"; older releases said "Linux", so both are accepted.
+# Names read from the source; not yet checked against a live release.
 _git_lazygit_asset_regex() {
     local arch
     case "${WORKBENCH_ARCH}" in
@@ -697,7 +697,7 @@ _git_lazygit_asset_regex() {
         aarch64|arm64) arch="arm64" ;;
         *) log_error "lazygit: unsupported architecture ${WORKBENCH_ARCH}"; return 1 ;;
     esac
-    printf '%s\n' "/lazygit_[0-9.]+_Linux_${arch}\.tar\.gz\$"
+    printf '%s\n' "/lazygit_[0-9.]+_[Ll]inux_${arch}\.tar\.gz\$"
 }
 
 install-lazygit() {
