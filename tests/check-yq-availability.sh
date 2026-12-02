@@ -106,10 +106,19 @@ mkdir -p "${GH_BIN}"
 printf '#!%s\nexit 0\n' "${BASH}" > "${GH_BIN}/gh"
 chmod +x "${GH_BIN}/gh"
 
-PATH_MISSING="${BARE_BIN}"
-PATH_WRONG="${WRONG_BIN}:${BARE_BIN}"
-PATH_V4="${V4_BIN}:${BARE_BIN}"
-PATH_V4_GH="${V4_BIN}:${GH_BIN}:${BARE_BIN}"
+# git-use-hunk needs hunk (workbench-core D139). This suite is about yq, so
+# every PATH below carries a hunk stub and git-use-hunk stays in the main
+# list; PATH_NO_HUNK, without it, has its own case.
+HUNK_BIN="${WORK}/hunk-bin"
+mkdir -p "${HUNK_BIN}"
+printf '#!%s\nexit 0\n' "${BASH}" > "${HUNK_BIN}/hunk"
+chmod +x "${HUNK_BIN}/hunk"
+
+PATH_NO_HUNK="${BARE_BIN}"
+PATH_MISSING="${HUNK_BIN}:${BARE_BIN}"
+PATH_WRONG="${WRONG_BIN}:${HUNK_BIN}:${BARE_BIN}"
+PATH_V4="${V4_BIN}:${HUNK_BIN}:${BARE_BIN}"
+PATH_V4_GH="${V4_BIN}:${GH_BIN}:${HUNK_BIN}:${BARE_BIN}"
 
 # shell_with <path> <command...>: a fresh subshell with core's function
 # library and shell/git.sh sourced the way the interactive loader does, the
@@ -170,6 +179,17 @@ if PATH="${PATH_MISSING}" command -v yq >/dev/null 2>&1; then
 else
     ok "no yq on the bare PATH"
 fi
+
+# git-use-hunk is gated on hunk, with its own heading in the block.
+shell_with "${PATH_NO_HUNK}" get-git-functions
+names_absent main_names "${LOG}" git-use-hunk && names_in block_names "${LOG}" git-use-hunk \
+    && grep -qxF "  hunk — install: wb tools install hunk" "${LOG}" \
+    && ok "hunk missing: git-use-hunk is in the block, under 'hunk — install: wb tools install hunk'" \
+    || { fail "hunk missing: git-use-hunk is not gated on hunk"; show "${LOG}"; }
+shell_with "${PATH_MISSING}" get-git-functions
+names_in main_names "${LOG}" git-use-hunk \
+    && ok "hunk present: git-use-hunk is in the main list" \
+    || { fail "hunk present: git-use-hunk is not in the main list"; show "${LOG}"; }
 
 shell_with "${PATH_MISSING}" get-git-functions
 names_absent main_names "${LOG}" ${GATED} ${CLI_GATED} \
