@@ -4,6 +4,8 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-02
+
 ### Added
 
 - **`wb tools install lazygit` and `wb tools install hunk`.** lazygit is a
