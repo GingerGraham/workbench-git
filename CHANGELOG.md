@@ -4,6 +4,23 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **`wb tools install lazygit` and `wb tools install hunk`.** lazygit is a
+  terminal UI for git; hunk is a terminal diff viewer. Both install from the
+  upstream release into your home directory (lazygit uses Homebrew on macOS
+  and pacman on Arch), only when the download matches the SHA-256 GitHub
+  publishes for it. Running the installer again upgrades the tool, and a copy
+  that workbench didn't install is left alone. hunk installs the way its own
+  installer does (`~/.hunk`, linked from `~/.local/bin/hunk`) and never edits
+  your shell startup files. Once lazygit is installed, `lg` opens it.
+- **hunk as a `git difftool`.** The gitconfig layer defines `difftool.hunk`
+  and selects nothing, so `git difftool` behaves as before until you choose
+  it. `git-use-hunk` sets `diff.tool=hunk` for the current repo,
+  `git-use-hunk --global` for every repo (remembering the tool it replaced),
+  `--off` undoes either, and `--status` shows what is in effect.
+  `wb tools install hunk` offers to switch every repo to it.
+
 ## [1.1.2] - 2026-11-29
 
 ### Changed

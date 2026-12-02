@@ -14,7 +14,7 @@ sync:
   enabled: true
 
 info:
-  description: "Git identity, multi-context project management, and CLI-wiring helpers"
+  description: "Git identity, multi-context project management, CLI-wiring helpers, and lazygit and hunk (git difftool)"
 
 deploy:
   # NOT ~/.config/git/ — that prefix is on workbench-core's dest denylist
@@ -48,7 +48,7 @@ register:
   getters:
     - name: git
       function: get-git-functions
-      label: "Git identity, project-context, and CLI-wiring helpers"
+      label: "Git identity, project-context, CLI-wiring, and hunk difftool helpers"
 
 layers:
   # D82: workbench-core adds a block to your ~/.gitconfig that includes

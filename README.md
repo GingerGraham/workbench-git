@@ -28,8 +28,13 @@ wb install --bundle workstation
   `direnv` on `cd` — so `gh`/`glab` authentication follows the working
   directory the same way identity already does. Useful for a personal vs.
   work account on the same provider, or several concurrent client accounts.
-- Installers for `gh`, `glab` and `yq` — `wb tools install <name>` (see
-  `shell/installers.sh`).
+- `lg` opens [lazygit](https://github.com/jesseduffield/lazygit), once it is
+  installed.
+- [hunk](https://hunk.dev) as an optional `git difftool`: the tool is defined
+  for you, and `git-use-hunk` chooses it per repo or everywhere (see
+  [hunk and `git difftool`](#hunk-and-git-difftool)).
+- Installers for `gh`, `glab`, `yq`, `lazygit` and `hunk` —
+  `wb tools install <name>` (see `shell/installers.sh`).
 
 ## Getting started
 
@@ -265,6 +270,37 @@ project.
 
 If you have no identity set yet, run this once after `wb add git`.
 
+### hunk and `git difftool`
+
+```sh
+git-use-hunk              # this repo: set diff.tool=hunk in .git/config
+git-use-hunk --off        # this repo: remove its diff.tool (the global one applies again)
+git-use-hunk --global     # every repo: set diff.tool=hunk in ~/.gitconfig
+git-use-hunk --global --off
+                          # every repo: put back the diff.tool you had before
+git-use-hunk --status     # the diff.tool in effect here, and which file sets it
+```
+
+The `gitconfig` layer defines `difftool.hunk` and nothing more, so installing
+this module changes nothing about `git difftool` until `diff.tool` is
+`hunk`. Your own `diff.tool` in `~/.gitconfig` always wins over the layer.
+`git-use-hunk --global` remembers the tool it replaced (in
+`workbench.previousDiffTool` in `~/.gitconfig`) and `--global --off` restores
+it. `--off` only removes a `diff.tool` that is `hunk`; one you set to
+something else is left as it is. If you skipped the layer
+(`wb files policy git gitconfig skip`), `git-use-hunk` writes the
+`difftool.hunk` definition itself, in the same place as `diff.tool`.
+
+`wb tools install hunk` offers to run `git-use-hunk --global` for you when
+`diff.tool` isn't `hunk` yet.
+
+`git difftool` starts hunk once per changed file, and asks before each one.
+`git config --global difftool.prompt false` stops the questions for every
+difftool, so workbench doesn't set it. To see every change at once, run
+`hunk diff` directly. workbench does not set `core.pager`; if you want
+`git diff` and `git show` to open in hunk, `git config --global core.pager
+"hunk pager"` is how, and is yours to choose.
+
 ## Soft dependency on workbench-gpg
 
 `git-setup-identity`, `git-add-project` and `git-update-project
@@ -281,9 +317,30 @@ same command to turn it on.
 
 ## Installers (`wb tools`)
 
-`wb tools install gh`, `wb tools install glab`, `wb tools install yq` — see
+`wb tools install gh`, `wb tools install glab`, `wb tools install yq`,
+`wb tools install lazygit`, `wb tools install hunk` — see
 [`docs/guide/module-authoring.md`](https://github.com/GingerGraham/workbench-core/blob/main/docs/guide/module-authoring.md#declaring-installers-wb-tools)
 in `workbench-core` for how `wb tools` discovers and invokes these.
+
+Running an installer again upgrades the tool. A `lazygit` or `hunk` that is
+already first on your `PATH` and that workbench didn't install (a distro
+package, Homebrew, mise, an npm global) is left alone: the installer says so
+and stops. `hunk update` updates one of those.
+
+### lazygit and hunk: what each installer verifies
+
+| Tool | Host | Route |
+|------|------|-------|
+| `lazygit` | macOS | Homebrew |
+| | Arch | `pacman`, when the official repos have it; otherwise the release below |
+| | Other Linux | The upstream release, into `~/.local/bin/lazygit`. Used on Fedora, Debian and SUSE even where a package exists, so every host gets one current version without a third-party repo |
+| `hunk` | Linux, macOS (x86-64 needs SSE4.2) | The upstream release archive, laid out as hunk's own installer does: `~/.hunk/bin/hunk`, the bundled skills at `~/.hunk/skills`, and `~/.local/bin/hunk` linked to it. If the release can't be verified, upstream's `hunk.dev/install.sh` is used instead, with its PATH editing switched off |
+
+The release routes install only an archive that matches the SHA-256 GitHub
+publishes for it; with none published, the lazygit install stops, and the
+hunk install turns to upstream's script, which checks the release's own
+`SHA256SUMS`. Your shell startup files are never edited, and hunk is never
+installed through npm or Homebrew.
 
 ## Requires
 
