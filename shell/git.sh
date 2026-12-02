@@ -78,6 +78,13 @@ workbench_alias_define gbd git "git branch -D"
 workbench_alias_define gitkeep git 'find . -type d -empty -exec touch {}/.gitkeep \;'
 workbench_alias_define gitcleanup git "git-cleanup"
 
+# lazygit (wb tools install lazygit): `lg` opens it. Defined only when
+# lazygit is installed, so the name stays free for anything else until then.
+_wb_declare_availability lazygit lg
+if command -v lazygit &>/dev/null; then
+    workbench_alias_define lg git "lazygit"
+fi
+
 _git_gh_copilot_present() {
     command -v gh &>/dev/null || return 1
     [[ -d "${HOME}/.local/share/gh/extensions/gh-copilot" \
@@ -304,6 +311,163 @@ git-setup-identity() {
 
     log_info "Base git identity configured: ${name} <${email}>"
 }
+
+# ── functions: hunk as the git difftool (workbench-core D139) ────────────────
+#
+# files/gitconfig defines difftool.hunk and selects nothing; these set which
+# difftool `git difftool` uses. The same steps for every repo are in
+# _git_hunk_use_global (shell/installers.sh), a deliberate copy: that file
+# may not be loaded in this shell, and this one is not loaded in the
+# `wb tools` process. Change them together. None of the keys written here
+# are identity settings, so unlike git-setup-identity there is no need to
+# put the project-contexts block back last.
+
+# _git_use_hunk_cmd — the difftool.hunk.cmd value. hunk's own
+# `difftool` command takes the pair git passes, plus the file name for the
+# title. (`hunk diff <a> <b>` would read the two as revisions.)
+_git_use_hunk_cmd() {
+    # shellcheck disable=SC2016  # $LOCAL etc. are for git to expand, not this shell
+    printf '%s\n' 'hunk difftool "$LOCAL" "$REMOTE" "$MERGED"'
+}
+
+_git_use_hunk_usage() {
+    command cat <<'EOF'
+Usage: git-use-hunk [--global] [--off] | --status
+  git-use-hunk              this repo: set diff.tool=hunk in .git/config
+  git-use-hunk --off        this repo: remove its diff.tool (the global one applies again)
+  git-use-hunk --global     every repo: set diff.tool=hunk in ~/.gitconfig
+  git-use-hunk --global --off
+                            every repo: put back the diff.tool you had before
+  git-use-hunk --status     show the diff.tool in effect here and which file sets it
+EOF
+}
+
+# _git_use_hunk_status — what diff.tool is here, and where it is set.
+_git_use_hunk_status() {
+    local line value origin
+    line="$(git config --show-origin --get diff.tool 2>/dev/null)"
+    if [[ -n "${line}" ]]; then
+        origin="${line%%$'\t'*}"
+        value="${line#*$'\t'}"
+        printf 'diff.tool = %s  (set in %s)\n' "${value}" "${origin}"
+    else
+        printf 'diff.tool is not set\n'
+    fi
+    if command -v hunk &>/dev/null; then
+        printf 'hunk is on PATH: %s\n' "$(command -v hunk)"
+    else
+        printf "hunk isn't on PATH — wb tools install hunk\n"
+    fi
+}
+
+# _git_use_hunk_on <--local|--global>
+_git_use_hunk_on() {
+    local scope="$1" previous cmd_defined
+    previous="$(git config "${scope}" --get diff.tool 2>/dev/null)"
+
+    # The tool must be defined where it will be used. Globally, ask with
+    # --includes: --global alone doesn't follow the include that brings in
+    # the gitconfig layer. In a repo, any scope counts.
+    if [[ "${scope}" == "--global" ]]; then
+        cmd_defined="$(git config --global --includes --get difftool.hunk.cmd 2>/dev/null)"
+    else
+        cmd_defined="$(git config --get difftool.hunk.cmd 2>/dev/null)"
+    fi
+    if [[ -z "${cmd_defined}" ]]; then
+        # The gitconfig layer is skipped (`wb files policy git gitconfig skip`).
+        git config "${scope}" difftool.hunk.cmd "$(_git_use_hunk_cmd)" || return 1
+    fi
+
+    if [[ "${scope}" == "--global" && -n "${previous}" && "${previous}" != "hunk" ]]; then
+        git config --global workbench.previousDiffTool "${previous}" || return 1
+    fi
+    git config "${scope}" diff.tool hunk || return 1
+
+    if [[ "${scope}" == "--global" ]]; then
+        log_info "git difftool now opens hunk in every repo${previous:+ (was: ${previous})}. Undo with: git-use-hunk --global --off"
+    else
+        log_info "git difftool now opens hunk in this repo. Undo with: git-use-hunk --off"
+    fi
+}
+
+# _git_use_hunk_off <--local|--global>
+# Only a diff.tool that is hunk is touched: one you have set to something
+# else since is yours.
+_git_use_hunk_off() {
+    local scope="$1" current previous
+    current="$(git config "${scope}" --get diff.tool 2>/dev/null)"
+    if [[ "${current}" != "hunk" ]]; then
+        log_info "git-use-hunk: diff.tool is ${current:-not set} (not hunk) — nothing to undo"
+        return 0
+    fi
+
+    if [[ "${scope}" == "--global" ]]; then
+        previous="$(git config --global --get workbench.previousDiffTool 2>/dev/null)"
+        if [[ -n "${previous}" ]]; then
+            git config --global diff.tool "${previous}" || return 1
+            log_info "git difftool is back to ${previous} in every repo"
+        else
+            git config --global --unset diff.tool || return 1
+            log_info "git difftool: global diff.tool removed"
+        fi
+        # --unset fails when the key is not there; nothing to report.
+        git config --global --unset workbench.previousDiffTool 2>/dev/null || true
+    else
+        git config --local --unset diff.tool || return 1
+        log_info "git difftool in this repo follows the global diff.tool again"
+    fi
+}
+
+# Use hunk for `git difftool`, per repo or everywhere; see _git_use_hunk_usage.
+git-use-hunk() {
+    local want_global=0 want_off=0 want_status=0 arg scope
+    for arg in "$@"; do
+        case "${arg}" in
+            --global) want_global=1 ;;
+            --off)    want_off=1 ;;
+            --status) want_status=1 ;;
+            -h|--help) _git_use_hunk_usage; return 0 ;;
+            *)
+                log_error "git-use-hunk: unknown option '${arg}'"
+                _git_use_hunk_usage >&2
+                return 2
+                ;;
+        esac
+    done
+    if [[ "${want_status}" -eq 1 && $((want_global + want_off)) -gt 0 ]]; then
+        log_error "git-use-hunk: --status takes no other option"
+        _git_use_hunk_usage >&2
+        return 2
+    fi
+
+    command -v git &>/dev/null || { log_error "git-use-hunk: git isn't installed"; return 1; }
+    if [[ "${want_status}" -eq 1 ]]; then
+        _git_use_hunk_status
+        return 0
+    fi
+
+    if [[ "${want_off}" -eq 0 ]] && ! command -v hunk &>/dev/null; then
+        log_error "git-use-hunk: hunk isn't installed — wb tools install hunk"
+        return 1
+    fi
+
+    if [[ "${want_global}" -eq 1 ]]; then
+        scope="--global"
+    else
+        if ! git rev-parse --is-inside-work-tree &>/dev/null; then
+            log_error "git-use-hunk: not inside a git work tree — run it in a repo, or use --global"
+            return 1
+        fi
+        scope="--local"
+    fi
+
+    if [[ "${want_off}" -eq 1 ]]; then
+        _git_use_hunk_off "${scope}"
+    else
+        _git_use_hunk_on "${scope}"
+    fi
+}
+_wb_declare_availability hunk git-use-hunk
 
 # ── functions: git project management ────────────────────────────────────────
 #
