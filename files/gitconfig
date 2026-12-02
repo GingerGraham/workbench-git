@@ -16,3 +16,10 @@
 [core]
 	excludesfile = ~/.local/share/workbench/modules/git/files/ignore
 	attributesfile = ~/.local/share/workbench/modules/git/files/attributes
+# hunk as a difftool (workbench-core D139). Defined only: nothing uses it
+# until diff.tool is set to hunk — `git-use-hunk` does that per project,
+# `git-use-hunk --global` everywhere. hunk's own `difftool` command takes
+# the pair git passes and the file name for the title; `hunk diff <a> <b>`
+# would read the two as revisions.
+[difftool "hunk"]
+	cmd = hunk difftool \"$LOCAL\" \"$REMOTE\" \"$MERGED\"
