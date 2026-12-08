@@ -82,7 +82,7 @@ About forty short aliases (`gst`, `gco`, `gcm` and so on), `gwt` and `gwt-cd` fo
 - `git`.
 - `yq` version 4 (mikefarah/yq), for the project commands. `wb tools install yq` installs it. Without it, `wb functions` lists those commands under "available once tooling is installed". They are still defined, and running one prints the specific error.
 - `gpg`, to turn on commit signing. Without it, a key is saved and signing stays off, with a warning.
-- `direnv`, and `gh` or `glab`, for CLI contexts only.
+- `direnv`, and `gh` or `glab`, for CLI contexts only. `wb tools install direnv` and `wb tools install gh` (or `glab`) install them.
 - `curl` and `tar` for the installers, and `unzip` on macOS for the `gh` fallback.
 
 ## Working on this module

@@ -42,7 +42,7 @@ It is wiring only. You still run `gh auth login` or `glab auth login` yourself.
 
 ## Walkthrough
 
-You need `gh` (or `glab`), `yq` and `direnv`. The first two install with `wb tools install gh` and `wb tools install yq`.
+You need `gh` (or `glab`), `yq` and `direnv`. They install with `wb tools install gh`, `wb tools install yq` and `wb tools install direnv`. The direnv installer comes from workbench-shell.
 
 Add a project and say yes when asked about `gh`:
 
