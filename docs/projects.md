@@ -38,7 +38,7 @@ When you add a project, workbench-git writes a **profile**. That is a small git 
 ```ini
 [user]
 	email = you@acme.example
-	signingkey = 0xABCD1234EF567890
+	signingkey = 0xAAAA1111BBBB2222
 [commit]
 	gpgsign = true
 [tag]
@@ -147,8 +147,8 @@ Adds a project. It creates `<projects base>/<context>/<provider>/`, the profile,
 If the project already exists, nothing changes and the command tells you to use `git-update-project`. If its profile file already exists, the profile is kept as it is and the command warns you, so use `git-update-project` to change a project that is already set up.
 
 ```sh
-git-add-project Acme GitHub you@acme.example 0xABCD1234EF567890
-git-add-project Acme GitHub you@acme.example 0xABCD1234EF567890 "Your Name" --no-cli
+git-add-project Acme GitHub you@acme.example 0xAAAA1111BBBB2222
+git-add-project Acme GitHub you@acme.example 0xAAAA1111BBBB2222 "Your Name" --no-cli
 git-add-project Acme GitHub you@acme.example --ssh-key "~/.ssh/id_ed25519_acme"
 ```
 
@@ -163,7 +163,7 @@ Changes one or more fields of an existing project. It updates the profile and `p
 
 ```sh
 git-update-project Acme GitHub --email you@acme.example --name "Your Name"
-git-update-project Acme GitHub --signing-key 0xABCD1234EF567890
+git-update-project Acme GitHub --signing-key 0xAAAA1111BBBB2222
 git-update-project Acme GitHub --ssh-key none
 ```
 
@@ -223,7 +223,7 @@ projects:
     provider: GitHub
     email: you@acme.example
     name: Your Name
-    signing_key: 0xABCD1234EF567890
+    signing_key: 0xAAAA1111BBBB2222
     ssh_key: ~/.ssh/id_ed25519_acme
     cli: gh
     cli_host: github.acme.example
