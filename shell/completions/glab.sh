@@ -2,7 +2,12 @@
 # GitLab CLI completions — version-stamped cache.
 
 _glab_cache_dir="${XDG_CACHE_HOME:-${HOME}/.cache}/workbench/completions"
-_glab_version="$(glab --version 2>/dev/null | head -1 | awk '{print $3}')"
+# command -v first: running a missing tool hands control to the distro's
+# command-not-found handler, which on Fedora asks to install it (D151).
+_glab_version=""
+if command -v glab &>/dev/null; then
+    _glab_version="$(glab --version 2>/dev/null | head -1 | awk '{print $3}')"
+fi
 
 if [[ -n "${_glab_version}" ]]; then
     _glab_cache="${_glab_cache_dir}/glab.${WORKBENCH_SHELL}.${_glab_version}.sh"
