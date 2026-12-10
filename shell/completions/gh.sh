@@ -2,7 +2,12 @@
 # GitHub CLI completions — version-stamped cache.
 
 _gh_cache_dir="${XDG_CACHE_HOME:-${HOME}/.cache}/workbench/completions"
-_gh_version="$(gh --version 2>/dev/null | head -1 | awk '{print $3}')"
+# command -v first: running a missing tool hands control to the distro's
+# command-not-found handler, which on Fedora asks to install it (D151).
+_gh_version=""
+if command -v gh &>/dev/null; then
+    _gh_version="$(gh --version 2>/dev/null | head -1 | awk '{print $3}')"
+fi
 
 if [[ -n "${_gh_version}" ]]; then
     _gh_cache="${_gh_cache_dir}/gh.${WORKBENCH_SHELL}.${_gh_version}.sh"

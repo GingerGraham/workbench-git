@@ -4,6 +4,10 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Opening a shell no longer makes the distro offer to install `gh` or `glab` when it isn't installed (Fedora's PackageKit prompt).
+
 ## [1.2.1] - 2026-12-08
 
 ### Changed
