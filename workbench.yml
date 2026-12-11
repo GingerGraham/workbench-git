@@ -14,7 +14,7 @@ sync:
   enabled: true
 
 info:
-  description: "Git identity, multi-context project management, CLI-wiring helpers, and lazygit and hunk (git difftool)"
+  description: "Git identity, multi-context project management, CLI-wiring helpers for gh, glab, gt and fj, and lazygit and hunk (git difftool)"
 
 deploy:
   # NOT ~/.config/git/ — that prefix is on workbench-core's dest denylist
@@ -34,6 +34,14 @@ deploy:
     dest: ~/.config/direnv/lib/workbench-git-context.sh
     mode: copy
     force: true
+  # D153: fj's per-Context login store. `mode: link` so the executable bit
+  # comes from the snapshot; the direnv stdlib file puts this directory on
+  # PATH only inside projects wired to fj, on Linux. Under files/ because that
+  # is the only part of ~/.local/share/workbench/modules/git/ a module may
+  # deploy into.
+  - src: files/shims/fj
+    dest: ~/.local/share/workbench/modules/git/files/shims/fj
+    mode: link
 
 register:
   shell:
@@ -42,6 +50,10 @@ register:
     - src: shell/completions/gh.sh
       tier: tools
     - src: shell/completions/glab.sh
+      tier: tools
+    - src: shell/completions/gt.sh
+      tier: tools
+    - src: shell/completions/fj.sh
       tier: tools
   installers:
     - src: shell/installers.sh

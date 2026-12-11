@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# fj — workbench-git shim (workbench-core D153). Do not edit; deployed by
+# workbench-git and linked into
+# ~/.local/share/workbench/modules/git/files/shims/.
+#
+# `use git_context fj <context>` (direnv) puts this directory first on PATH
+# inside a project wired to fj and exports WORKBENCH_GIT_FJ_DATA_HOME. This
+# runs the real fj with XDG_DATA_HOME set to that directory, so fj reads and
+# writes <dir>/forgejo-cli/keys.json, the Context's own login store. Only
+# fj's process sees the changed XDG_DATA_HOME. Outside such a project (the
+# variable unset) it runs fj unchanged.
+set -u
+
+shim_dir="$(cd "$(dirname "$0")" && pwd)"
+
+# Find the real fj: PATH without this directory (matched by inode, so a
+# symlinked or relative spelling of the same directory is dropped too).
+clean_path=""
+saved_ifs="${IFS}"
+IFS=":"
+set -f
+for entry in ${PATH}; do
+    [[ -z "${entry}" ]] && continue
+    [[ -d "${entry}" && "${entry}" -ef "${shim_dir}" ]] && continue
+    clean_path="${clean_path:+${clean_path}:}${entry}"
+done
+set +f
+IFS="${saved_ifs}"
+
+saved_path="${PATH}"
+PATH="${clean_path}"
+real_fj="$(command -v fj 2>/dev/null)"
+PATH="${saved_path}"
+
+if [[ -z "${real_fj}" ]]; then
+    echo "fj: not installed. Install it with: wb tools install fj" >&2
+    exit 127
+fi
+
+if [[ -n "${WORKBENCH_GIT_FJ_DATA_HOME:-}" ]]; then
+    XDG_DATA_HOME="${WORKBENCH_GIT_FJ_DATA_HOME}" exec "${real_fj}" "$@"
+fi
+exec "${real_fj}" "$@"

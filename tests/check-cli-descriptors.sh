@@ -59,6 +59,12 @@ case "${probe}" in
     auth)       _git_cli_auth_state "$1" "$2" "${3:-}" ;;
     present)    _git_cli_present "$1" && echo yes || echo no ;;
     any)        _git_cli_any_present && echo yes || echo no ;;
+    identity)   _git_cli_identity_ok "$1" && echo yes || echo no ;;
+    present-fast) _git_cli_present "$1" fast && echo yes || echo no ;;
+    login-hint) _git_cli_login_hint "$1" "${2:-}" ;;
+    verify-hint) _git_cli_verify_hint "$1" ;;
+    wiring-note) _git_cli_wiring_note "$1" ;;
+    rm-cred-state) :;;
     write-cred) _git_write_credential_helper "$1" "$2" "${3:-}"; echo "RC $?" ;;
     rm-cred)    _git_remove_credential_helper "$1" "$2" "${3:-}"; echo "RC $?" ;;
 esac
@@ -82,7 +88,7 @@ for tool in cat chmod dirname git grep head ls mkdir rm tr; do
 done
 PROBE_PATH="${WORK}/bin"
 
-CLIS="gh glab"
+CLIS="gh glab gt fj"
 
 run_suite() { # <shell>
     local sh_name="$1" sh got cli
@@ -94,17 +100,17 @@ run_suite() { # <shell>
     got="$(drive "${sh}" list)"
     [[ "${got}" == "${CLIS}" ]] && ok "${tag} _git_cli_list is '${CLIS}'" || fail "${tag} _git_cli_list printed '${got}'"
     got="$(drive "${sh}" choices /)"
-    [[ "${got}" == "gh/glab" ]] && ok "${tag} _git_cli_choices / is gh/glab" || fail "${tag} _git_cli_choices / printed '${got}'"
+    [[ "${got}" == "gh/glab/gt/fj" ]] && ok "${tag} _git_cli_choices / is gh/glab/gt/fj" || fail "${tag} _git_cli_choices / printed '${got}'"
     got="$(drive "${sh}" choices '|')"
-    [[ "${got}" == "gh|glab" ]] && ok "${tag} _git_cli_choices '|' is gh|glab" || fail "${tag} _git_cli_choices '|' printed '${got}'"
+    [[ "${got}" == "gh|glab|gt|fj" ]] && ok "${tag} _git_cli_choices '|' is gh|glab|gt|fj" || fail "${tag} _git_cli_choices '|' printed '${got}'"
     got="$(drive "${sh}" or-list)"
-    [[ "${got}" == "gh or glab" ]] && ok "${tag} _git_cli_or_list is 'gh or glab' (the text the availability header has always shown)" || fail "${tag} _git_cli_or_list printed '${got}'"
+    [[ "${got}" == "gh, glab, gt or fj" ]] && ok "${tag} _git_cli_or_list is 'gh, glab, gt or fj'" || fail "${tag} _git_cli_or_list printed '${got}'"
 
     # ── 2. known ────────────────────────────────────────────────────────────
     for cli in ${CLIS}; do
         [[ "$(drive "${sh}" known "${cli}")" == "yes" ]] && ok "${tag} ${cli} is known" || fail "${tag} ${cli} is not known"
     done
-    for cli in GH '' 'gh;rm' none 'gh glab'; do
+    for cli in GH GT '' 'gh;rm' none 'gh glab' tea; do
         [[ "$(drive "${sh}" known "${cli}")" == "no" ]] && ok "${tag} '${cli}' is rejected" || fail "${tag} '${cli}' was accepted"
     done
 
@@ -112,15 +118,23 @@ run_suite() { # <shell>
     for cli in ${CLIS}; do
         [[ -n "$(drive "${sh}" host "${cli}")" ]] && ok "${tag} ${cli} has a default host" || fail "${tag} ${cli} has no default host"
     done
-    [[ "$(drive "${sh}" host gh)" == "github.com" && "$(drive "${sh}" host glab)" == "gitlab.com" ]] \
-        && ok "${tag} default hosts are github.com and gitlab.com" || fail "${tag} unexpected default hosts"
-    for cli in ${CLIS}; do
+    [[ "$(drive "${sh}" host gh)" == "github.com" && "$(drive "${sh}" host glab)" == "gitlab.com" \
+        && "$(drive "${sh}" host gt)" == "gitea.com" && "$(drive "${sh}" host fj)" == "codeberg.org" ]] \
+        && ok "${tag} default hosts are github.com, gitlab.com, gitea.com and codeberg.org" || fail "${tag} unexpected default hosts"
+    for cli in gh glab gt; do
         [[ "$(drive "${sh}" cred "${cli}")" == "!${cli} auth git-credential" ]] \
             && ok "${tag} ${cli} credential helper is '!${cli} auth git-credential'" \
             || fail "${tag} ${cli} credential helper printed '$(drive "${sh}" cred "${cli}")'"
     done
 
     # ── 5. adopt candidates, in order ───────────────────────────────────────
+    got="$(drive "${sh}" adopt gt acme)"
+    [[ "${got}" == "${HOME_FIXTURE}/.config/gitea-cli-acme
+${HOME_FIXTURE}/.config/gitea-cli" ]] && ok "${tag} gt adopt candidates, most specific first" || fail "${tag} gt adopt candidates: ${got}"
+    got="$(drive "${sh}" adopt fj acme)"
+    [[ "${got}" == "${HOME_FIXTURE}/.local/share/forgejo-cli" ]] && ok "${tag} fj adopt candidate is its data directory" || fail "${tag} fj adopt candidate: ${got}"
+    got="$(EXTRA_ENV="XDG_DATA_HOME=/xdg" drive "${sh}" adopt fj acme)"
+    [[ "${got}" == "/xdg/forgejo-cli" ]] && ok "${tag} ...and follows XDG_DATA_HOME" || fail "${tag} fj adopt candidate with XDG_DATA_HOME: ${got}"
     got="$(drive "${sh}" adopt gh acme)"
     [[ "${got}" == "${HOME_FIXTURE}/.config/gh-acme
 ${HOME_FIXTURE}/.config/gh" ]] && ok "${tag} gh adopt candidates, most specific first" || fail "${tag} gh adopt candidates: ${got}"
@@ -133,14 +147,21 @@ ${HOME_FIXTURE}/.config/glab-cli" ]] && ok "${tag} glab adopt candidates, most s
     [[ "${got}" == "${HOME_FIXTURE}/.config/git/gh/acme" ]] && ok "${tag} active dir for gh follows GH_CONFIG_DIR" || fail "${tag} active dir for gh printed '${got}'"
     got="$(EXTRA_ENV="GLAB_CONFIG_DIR=/x" drive "${sh}" active glab)"
     [[ "${got}" == "/x" ]] && ok "${tag} active dir for glab follows GLAB_CONFIG_DIR" || fail "${tag} active dir for glab printed '${got}'"
+    got="$(EXTRA_ENV="GITEA_CLI_CONFIG_DIR=/g" drive "${sh}" active gt)"
+    [[ "${got}" == "/g" ]] && ok "${tag} active dir for gt follows GITEA_CLI_CONFIG_DIR" || fail "${tag} active dir for gt printed '${got}'"
+    got="$(EXTRA_ENV="WORKBENCH_GIT_FJ_DATA_HOME=/f" drive "${sh}" active fj)"
+    [[ "${got}" == "/f" ]] && ok "${tag} active dir for fj follows WORKBENCH_GIT_FJ_DATA_HOME" || fail "${tag} active dir for fj printed '${got}'"
     [[ -z "$(drive "${sh}" active gh)" ]] && ok "${tag} no active dir when the variable is unset" || fail "${tag} active dir printed without the variable"
 
     # ── store layout, inference ─────────────────────────────────────────────
-    for cli in ${CLIS}; do
+    for cli in gh glab gt; do
         [[ "$(drive "${sh}" store "${cli}" /x)" == "/x" ]] && ok "${tag} ${cli} keeps its files directly in the Context directory" || fail "${tag} ${cli} store dir is not /x"
     done
-    [[ "$(drive "${sh}" infer GitHub)" == "gh" && "$(drive "${sh}" infer gitlab)" == "glab" && -z "$(drive "${sh}" infer AzureDevOps)" ]] \
-        && ok "${tag} Provider inference: GitHub→gh, GitLab→glab, AzureDevOps→none" || fail "${tag} Provider inference changed"
+    [[ "$(drive "${sh}" store fj /x)" == "/x/forgejo-cli" ]] && ok "${tag} fj keeps its files in <dir>/forgejo-cli" || fail "${tag} fj store dir is not /x/forgejo-cli"
+    [[ "$(drive "${sh}" infer GitHub)" == "gh" && "$(drive "${sh}" infer gitlab)" == "glab" \
+        && "$(drive "${sh}" infer Gitea)" == "gt" && "$(drive "${sh}" infer forgejo)" == "fj" \
+        && "$(drive "${sh}" infer Codeberg)" == "fj" && -z "$(drive "${sh}" infer AzureDevOps)" ]] \
+        && ok "${tag} Provider inference: GitHub→gh, GitLab→glab, Gitea→gt, Forgejo and Codeberg→fj, AzureDevOps→none" || fail "${tag} Provider inference is wrong"
 
     # ── auth state ──────────────────────────────────────────────────────────
     mkdir -p "${WORK}/ctx-with" "${WORK}/ctx-empty"
@@ -178,6 +199,86 @@ GHSTUB
     [[ -z "$(git config --file "${profile}" --get-all credential.https://gitlab.com.helper)" ]] && ok "${tag} credential helper removed" || fail "${tag} credential helper still present"
     got="$(drive "${sh}" write-cred "${profile}" foo)"
     echo "${got}" | grep -q '^ERROR ' && echo "${got}" | grep -qx 'RC 1' && ok "${tag} credential helper for an unknown CLI is an error" || fail "${tag} unknown CLI was not refused: ${got}"
+
+    # ── gt and fj: stores read without running anything ─────────────────────
+    mkdir -p "${WORK}/gt-with" "${WORK}/gt-without" "${WORK}/fj-with/forgejo-cli" "${WORK}/fj-without"
+    printf 'version: "1"\nhosts:\n    https://gitea.com:\n        user: me\n    https://git.example.org:8443:\n        user: me\n' > "${WORK}/gt-with/hosts.yml"
+    printf 'version: "1"\nhosts:\n    https://other.example.org:\n        user: me\n' > "${WORK}/gt-without/hosts.yml"
+    [[ "$(drive "${sh}" auth gt "${WORK}/gt-with")" == "stored" && "$(drive "${sh}" auth gt "${WORK}/gt-with" git.example.org:8443)" == "stored" \
+        && "$(drive "${sh}" auth gt "${WORK}/gt-without")" == "none" && "$(drive "${sh}" auth gt "${WORK}/gt-with" example.org)" == "none" \
+        && "$(drive "${sh}" auth gt "${WORK}/nowhere")" == "none" ]] \
+        && ok "${tag} gt auth state reads hosts.yml for the Context's host (default gitea.com), whole host names only" || fail "${tag} gt auth state is wrong"
+    printf '{\n  "hosts": {\n    "codeberg.org": {"type": "Application", "token": "x"},\n    "forge.example.org:3000": {"type": "Application", "token": "y"}\n  },\n  "aliases": {},\n  "default_ssh": []\n}\n' > "${WORK}/fj-with/forgejo-cli/keys.json"
+    mkdir -p "${WORK}/fj-without/forgejo-cli"
+    printf '{"hosts": {"example.org": {"type": "Application", "token": "z"}}, "aliases": {}, "default_ssh": []}\n' > "${WORK}/fj-without/forgejo-cli/keys.json"
+    [[ "$(drive "${sh}" auth fj "${WORK}/fj-with")" == "stored" && "$(drive "${sh}" auth fj "${WORK}/fj-with" forge.example.org:3000)" == "stored" \
+        && "$(drive "${sh}" auth fj "${WORK}/fj-without")" == "none" && "$(drive "${sh}" auth fj "${WORK}/fj-with" org)" == "none" \
+        && "$(drive "${sh}" auth fj "${WORK}/nowhere")" == "none" ]] \
+        && ok "${tag} fj auth state reads forgejo-cli/keys.json for the Context's host (default codeberg.org)" || fail "${tag} fj auth state is wrong"
+
+    # ── gt and fj: identity, because other tools use the names ──────────────
+    mkdir -p "${WORK}/graphite" "${WORK}/realgt" "${WORK}/foreignfj" "${WORK}/realfj" "${WORK}/realfj-cred"
+    printf '#!/bin/sh\necho "gt version 1.0.0 (graphite)"\n' > "${WORK}/graphite/gt"
+    printf '#!/bin/sh\nprintf "gt version 2.1.0 (2026-11-30)\\nhttps://gitea.com/gitea/cli/releases/tag/v2.1.0\\nbuilt with go1.27.4\\n"\n' > "${WORK}/realgt/gt"
+    printf '#!/bin/sh\necho "fj: the Fast JSON tool"\n' > "${WORK}/foreignfj/fj"
+    cat > "${WORK}/realfj/fj" <<'FJSTUB'
+#!/bin/sh
+case "$*" in
+    "version --verbose") printf 'fj v0.7.0\nuser agent: forgejo-cli/0.7.0 (https://codeberg.org/forgejo-contrib/forgejo-cli/)\n' ;;
+    "auth --help") printf 'Commands:\n  login\n  logout\n  add-token\n  use-ssh\n  list\n' ;;
+    *) echo "unexpected: $*" >&2; exit 2 ;;
+esac
+FJSTUB
+    sed 's/  list\\n/  list\\n  git-credential\\n/' "${WORK}/realfj/fj" > "${WORK}/realfj-cred/fj"
+    chmod +x "${WORK}"/graphite/gt "${WORK}"/realgt/gt "${WORK}"/foreignfj/fj "${WORK}"/realfj/fj "${WORK}"/realfj-cred/fj
+    PROBE_PATH="${saved_path}:${WORK}/graphite"
+    [[ "$(drive "${sh}" present gt)" == "no" && "$(drive "${sh}" present-fast gt)" == "yes" && "$(drive "${sh}" identity gt)" == "no" ]] \
+        && ok "${tag} a Graphite-style gt fails the identity check, and passes the fast (shell start) check that never runs it" \
+        || fail "${tag} Graphite-style gt: present '$(drive "${sh}" present gt)', fast '$(drive "${sh}" present-fast gt)'"
+    PROBE_PATH="${saved_path}:${WORK}/realgt"
+    [[ "$(drive "${sh}" present gt)" == "yes" ]] && ok "${tag} Gitea's gt passes the identity check" || fail "${tag} Gitea's gt failed the identity check"
+    PROBE_PATH="${saved_path}:${WORK}/foreignfj"
+    [[ "$(drive "${sh}" present fj)" == "no" && "$(drive "${sh}" present-fast fj)" == "yes" ]] \
+        && ok "${tag} an unrelated fj fails the identity check, and passes the fast check" || fail "${tag} unrelated fj identity"
+    PROBE_PATH="${saved_path}:${WORK}/realfj"
+    [[ "$(drive "${sh}" present fj)" == "yes" ]] && ok "${tag} forgejo-cli's fj passes the identity check (via 'fj version --verbose')" || fail "${tag} forgejo-cli's fj failed the identity check"
+
+    # ── fj credential helper: probed, written only when fj has one ──────────
+    PROBE_PATH="${saved_path}:${WORK}/realfj"
+    [[ -z "$(drive "${sh}" cred fj)" ]] && ok "${tag} fj without 'git-credential' in 'fj auth --help' has no credential helper" || fail "${tag} fj cred printed '$(drive "${sh}" cred fj)'"
+    git config --file "${WORK}/fixture.inc" user.email me@example.org
+    git config --file "${WORK}/fixture.inc" --add credential.https://example.org.helper "!pass-helper"
+    cp "${WORK}/fixture.inc" "${WORK}/fixture.before"
+    got="$(drive "${sh}" write-cred "${WORK}/fixture.inc" fj)"
+    cmp -s "${WORK}/fixture.inc" "${WORK}/fixture.before" && echo "${got}" | grep -q '^INFO fj has no git credential helper' && echo "${got}" | grep -qx 'RC 0' \
+        && ok "${tag} writing fj's (absent) helper leaves the profile byte-identical and says git keeps the global helper" || fail "${tag} fj write-cred changed the profile or stayed silent: ${got}"
+    drive "${sh}" rm-cred "${WORK}/fixture.inc" fj codeberg.org >/dev/null
+    cmp -s "${WORK}/fixture.inc" "${WORK}/fixture.before" && ok "${tag} removing fj's helper leaves the profile alone when none was written" || fail "${tag} rm-cred changed the profile"
+    PROBE_PATH="${saved_path}:${WORK}/realfj-cred"
+    [[ "$(drive "${sh}" cred fj)" == "!fj auth git-credential" ]] && ok "${tag} fj with 'git-credential' in 'fj auth --help' gets '!fj auth git-credential'" || fail "${tag} fj cred printed '$(drive "${sh}" cred fj)'"
+    drive "${sh}" write-cred "${WORK}/fixture.inc" fj >/dev/null
+    got="$(git config --file "${WORK}/fixture.inc" --get-all credential.https://codeberg.org.helper | tr '\n' '|')"
+    [[ "${got}" == "|!fj auth git-credential|" ]] && ok "${tag} ...and writes it under codeberg.org after the reset" || fail "${tag} fj helper section: '${got}'"
+    PROBE_PATH="${saved_path}"
+    drive "${sh}" rm-cred "${WORK}/fixture.inc" fj >/dev/null
+    [[ -z "$(git config --file "${WORK}/fixture.inc" --get-all credential.https://codeberg.org.helper)" ]] \
+        && git config --file "${WORK}/fixture.inc" --get-all credential.https://example.org.helper | grep -qx '!pass-helper' \
+        && ok "${tag} ...and removes it even when fj is no longer installed, leaving other sections alone" || fail "${tag} fj helper not removed cleanly"
+    PROBE_PATH="${saved_path}"
+
+    # ── hints, notes ────────────────────────────────────────────────────────
+    [[ "$(drive "${sh}" login-hint gh)" == "gh auth login" && "$(drive "${sh}" login-hint glab)" == "glab auth login" \
+        && "$(drive "${sh}" login-hint gt)" == "gt auth login --host https://gitea.com" \
+        && "$(drive "${sh}" login-hint gt git.example.org)" == "gt auth login --host https://git.example.org" \
+        && "$(drive "${sh}" login-hint fj)" == "fj --host codeberg.org auth login    # or: auth add-token" \
+        && "$(drive "${sh}" login-hint fj forge.example.org)" == "fj --host forge.example.org auth login    # or: auth add-token" ]] \
+        && ok "${tag} login hints per CLI, with the Context's host or the default" || fail "${tag} login hints are wrong"
+    [[ "$(drive "${sh}" verify-hint gh)" == "gh auth status" && "$(drive "${sh}" verify-hint gt)" == "gt auth status" && "$(drive "${sh}" verify-hint fj)" == "fj auth list" ]] \
+        && ok "${tag} verify hints: '<cli> auth status', and 'fj auth list' for fj" || fail "${tag} verify hints are wrong"
+    [[ -z "$(drive "${sh}" wiring-note fj)" && -z "$(drive "${sh}" wiring-note gt)" ]] && ok "${tag} no wiring note outside macOS" || fail "${tag} unexpected wiring note"
+    got="$(EXTRA_ENV="WORKBENCH_OS=Mac" drive "${sh}" wiring-note fj)"
+    echo "${got}" | grep -q '^WARN On macOS, fj keeps one login store' && ok "${tag} fj on macOS says its logins are shared across Contexts" || fail "${tag} no macOS note for fj: ${got}"
+    [[ -z "$(EXTRA_ENV="WORKBENCH_OS=Mac" drive "${sh}" wiring-note gt)" ]] && ok "${tag} ...and only fj does" || fail "${tag} gt printed a macOS note"
 }
 
 run_suite bash
@@ -195,7 +296,7 @@ outside="$(awk '
     !skip                       { print NR ": " $0 }
     /^# ── end CLI descriptors/ { skip = 0 }
 ' "${GIT_SH}" | grep -Ev '^[0-9]+: *#')"
-named="$(echo "${outside}" | grep -E '\bglab\b|"gh"|\bgh\)|gh\|glab|gh/glab|\bgh\b' | grep -Ev "${EXEMPT}")"
+named="$(echo "${outside}" | grep -E '\bglab\b|"gh"|\bgh\)|gh\|glab|gh/glab|\bgh\b|"gt"|"fj"|\bgt\)|\bfj\)|gt\|fj' | grep -Ev "${EXEMPT}")"
 if [[ -z "${named}" ]]; then
     ok "shell/git.sh names no CLI in code outside the descriptor block (gh-only blocks exempt)"
 else
@@ -216,6 +317,31 @@ for cli in ${CLIS}; do
     [[ -f "${REPO_ROOT}/shell/completions/${cli}.sh" ]] && grep -qF "src: shell/completions/${cli}.sh" "${REPO_ROOT}/workbench.yml" \
         && ok "shell/completions/${cli}.sh exists and workbench.yml registers it" || fail "shell/completions/${cli}.sh is missing or not registered"
 done
+
+# The identity probes for gt and fj exist in three places that can't share
+# code (git.sh, the installers, the completions), so each must carry the same
+# probe string and the same command.
+for probe in "gt|gitea|--version" "fj|forgejo-cli|version --verbose"; do
+    cli="${probe%%|*}"; rest="${probe#*|}"; needle="${rest%%|*}"; cmd="${rest#*|}"
+    in_git="$(grep -c "${cli} ${cmd}.*\|${needle}" "${GIT_SH}")"
+    in_inst="$(grep -cE "_git_forge_version_matches ${needle} ${cli} ${cmd}|_git_foreign_same_name ${cli} ${needle} ${cli} ${cmd}" "${REPO_ROOT}/shell/installers.sh")"
+    in_comp="$(grep -c "${cli} ${cmd}" "${REPO_ROOT}/shell/completions/${cli}.sh")"
+    if grep -q "${cli})" "${GIT_SH}" && grep -q "grep -qi \"${needle}\"" "${GIT_SH}" \
+        && [[ "${in_inst}" -ge 2 && "${in_comp}" -ge 1 ]] && grep -q "grep -qi \"${needle}\"" "${REPO_ROOT}/shell/completions/${cli}.sh"; then
+        ok "${cli}: git.sh, installers.sh and completions/${cli}.sh all probe '${cli} ${cmd}' for '${needle}'"
+    else
+        fail "${cli}: the identity probe differs between git.sh, installers.sh and completions/${cli}.sh (${in_git}/${in_inst}/${in_comp})"
+    fi
+done
+
+# The shim directory: the direnv function puts on PATH the directory the
+# manifest deploys the shim into.
+shim_dest="$(grep -A2 'src: files/shims/fj' "${REPO_ROOT}/workbench.yml" | sed -n 's/^ *dest: *~\(.*\)\/fj$/\1/p')"
+if [[ -n "${shim_dest}" ]] && grep -qF "PATH_add \"\${HOME}${shim_dest}\"" "${REPO_ROOT}/files/workbench-git-context.sh"; then
+    ok "the fj shim directory in workbench.yml (~${shim_dest}) is the one files/workbench-git-context.sh adds to PATH"
+else
+    fail "files/workbench-git-context.sh does not PATH_add the directory workbench.yml deploys the fj shim into (~${shim_dest})"
+fi
 
 echo
 echo "==============================="

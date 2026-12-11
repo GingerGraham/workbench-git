@@ -11,7 +11,7 @@ Explained in [Projects](projects.md). All need `yq` version 4 except `git-projec
 | Function | Usage |
 |---|---|
 | `git-add-project` | `git-add-project <context> <provider> <email> [signing-key] [name] [--no-cli] [--ssh-key <path>]` |
-| `git-update-project` | `git-update-project <context> <provider> [--email <e>] [--signing-key <k>] [--name <n>] [--ssh-key <path\|none>] [--cli <gh\|glab\|none>] [--cli-host <hostname>]` |
+| `git-update-project` | `git-update-project <context> <provider> [--email <e>] [--signing-key <k>] [--name <n>] [--ssh-key <path\|none>] [--cli <gh\|glab\|gt\|fj\|none>] [--cli-host <hostname>]` |
 | `git-remove-project` | `git-remove-project <context> <provider>` |
 | `git-list-projects` | `git-list-projects` |
 | `git-sync-projects` | `git-sync-projects [--status]` |
@@ -19,11 +19,11 @@ Explained in [Projects](projects.md). All need `yq` version 4 except `git-projec
 
 ### CLI contexts
 
-Explained in [CLI contexts](cli-contexts.md). `git-add-project-cli` needs `yq` and either `gh` or `glab`.
+Explained in [CLI contexts](cli-contexts.md). `git-add-project-cli` needs `yq` and one of `gh`, `glab`, `gt` or `fj`.
 
 | Function | Usage |
 |---|---|
-| `git-add-project-cli` | `git-add-project-cli <context> <provider> [--cli gh\|glab] [--host <hostname>] [--adopt <path>]` |
+| `git-add-project-cli` | `git-add-project-cli <context> <provider> [--cli gh\|glab\|gt\|fj] [--host <hostname>] [--adopt <path>]` |
 | `git-remove-project-cli` | `git-remove-project-cli <context> <provider>` |
 
 `git-update-project --cli` and `--cli-host` change the wiring of an existing project.
@@ -60,7 +60,7 @@ A **worktree** is a second working folder for the same repository, checked out o
 
 | Function | What it does |
 |---|---|
-| `install-gh`, `install-glab`, `install-yq`, `install-lazygit`, `install-hunk` | Run by `wb tools install <name>`. See [Installers](#installers). |
+| `install-gh`, `install-glab`, `install-gt`, `install-fj`, `install-yq`, `install-lazygit`, `install-hunk` | Run by `wb tools install <name>`. See [Installers](#installers). |
 | `get-git-functions` | Lists this module's functions. Project commands appear under "available once tooling is installed" when `yq` version 4 is missing. `WORKBENCH_FUNCTIONS_SHOW_ALL=true get-git-functions` shows everything as available. |
 
 ## Aliases
@@ -119,6 +119,8 @@ Run with `wb tools install <name>`. Where each comes from and how each download 
 |---|---|---|
 | `gh` | GitHub CLI | Packages by your package manager. GitHub's apt, dnf and zypper repositories only with the one pinned signing key. A fallback binary only if it matches the SHA-256 GitHub publishes, or the release's checksums file. |
 | `glab` | GitLab CLI | Packages by your package manager. A `.deb`, `.rpm` or archive only if it matches the SHA-256 in the release's checksums file. |
+| `gt` | Gitea CLI | Packages by your package manager. A `.deb`, `.rpm` or release binary only if it matches the SHA-256 in the release's checksums file, and the install refuses if there is none. Stops when a different `gt`, such as Graphite's, is on your `PATH`. |
+| `fj` | Forgejo CLI | Packages by your package manager. The release binary has no checksum to check, because Forgejo CLI publishes none, so the installer says so and asks first, and needs a terminal. Stops when a different `fj` is on your `PATH`. |
 | `yq` | mikefarah/yq version 4 | Packages by your package manager. An upstream binary only if it matches the SHA-256 GitHub publishes, and the install refuses if GitHub publishes none. |
 | `lazygit` | lazygit | Homebrew or pacman packages by their manager. An upstream archive only if it matches the SHA-256 GitHub publishes, and the install stops if there is none. A copy workbench didn't install is left alone. |
 | `hunk` | hunk | The upstream archive only if it matches the SHA-256 GitHub publishes. If that can't be checked, upstream's own install script, which checks the release's `SHA256SUMS`. A copy workbench didn't install is left alone. |
@@ -130,7 +132,7 @@ Run with `wb tools install <name>`. Where each comes from and how each download 
 | `WORKBENCH_GIT_CONTEXT_EXPORT_TOKEN` | `false` | When `true`, exports `GITHUB_PERSONAL_ACCESS_TOKEN` from the active `gh` login. Off by default because every process your shell starts can read it. See [The token export opt-in](cli-contexts.md#the-token-export-opt-in). Must be `export`ed. | `settings.sh` |
 | `XDG_CONFIG_HOME` | `~/.config` | Where direnv looks for its library. If you set it elsewhere, [CLI contexts](cli-contexts.md#limitations) shows how to link the file. | Your shell |
 | `XDG_STATE_HOME` | `~/.local/state` | Where the marker file for CLI contexts goes. | Your shell |
-| `XDG_CACHE_HOME` | `~/.cache` | Where the `gh` and `glab` completion scripts are cached. | Your shell |
+| `XDG_CACHE_HOME` | `~/.cache` | Where the `gh`, `glab`, `gt` and `fj` completion scripts are cached. | Your shell |
 
 This module has no overrides file. `settings.sh` is `~/.config/workbench/local/settings.sh`, and `wb settings edit` opens it.
 
@@ -149,11 +151,12 @@ This module has no overrides file. `settings.sh` is `~/.config/workbench/local/s
 | `~/.config/git/profiles/<context>-<provider>.inc` | workbench-git creates it. You may edit it | Not rewritten by updates or `git-sync-projects`. |
 | `~/.config/git/profiles/local.inc` | You | Never. Optional. |
 | `~/.config/direnv/lib/workbench-git-context.sh` | workbench-git | Replaced on every update. |
-| `~/.config/git/<gh or glab>/<context>/` | `gh` and `glab` own the contents | Never. |
+| `~/.config/git/<cli>/<context>/`, for `gh`, `glab`, `gt` and `fj` | The CLI owns the contents | Never. |
+| `~/.local/share/workbench/modules/git/files/shims/fj` | workbench-git | Replaced on every update, and removed with the module. The `fj` command that CLI contexts put first on `PATH` inside an `fj` project. |
 | `<projects base>/<context>/<provider>/.envrc` | workbench-git | Rewritten by the project commands, for projects with a CLI. |
 | `<projects base>/<context>/<provider>/.envrc.local` | You | Never. |
 | `~/.local/state/workbench/git-cli-contexts` | workbench-git | Created and removed with the first and last CLI context. |
-| `~/.cache/workbench/completions/gh.<shell>.<version>.sh`, and `glab.<shell>.<version>.sh` | workbench-git | Rebuilt when the tool's version changes. Old versions are deleted. |
+| `~/.cache/workbench/completions/gh.<shell>.<version>.sh`, and the same for `glab`, `gt` and `fj` | workbench-git | Rebuilt when the tool's version changes. Old versions are deleted. |
 | `~/.hunk/` and `~/.local/bin/hunk` | `hunk` installer | Replaced by `wb tools install hunk`. |
 
 ### What the defaults set

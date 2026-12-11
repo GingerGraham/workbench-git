@@ -1,0 +1,17 @@
+{
+ "tag_name": "v0.7.0",
+ "assets": [
+  {
+   "name": "forgejo-cli-aarch64-linux.tar.gz",
+   "browser_download_url": "https://codeberg.org/forgejo-contrib/forgejo-cli/releases/download/v0.7.0/forgejo-cli-aarch64-linux.tar.gz"
+  },
+  {
+   "name": "forgejo-cli-x86_64-linux.tar.gz",
+   "browser_download_url": "https://codeberg.org/forgejo-contrib/forgejo-cli/releases/download/v0.7.0/forgejo-cli-x86_64-linux.tar.gz"
+  },
+  {
+   "name": "forgejo-cli-x86_64-windows.zip",
+   "browser_download_url": "https://codeberg.org/forgejo-contrib/forgejo-cli/releases/download/v0.7.0/forgejo-cli-x86_64-windows.zip"
+  }
+ ]
+}

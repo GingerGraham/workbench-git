@@ -1,12 +1,12 @@
 # workbench-git
 
-One machine, several identities. With workbench-git, your commits carry the right name, email and signature, and `gh` and `glab` act as the right account, depending only on which folder you are working in.
+One machine, several identities. With workbench-git, your commits carry the right name, email and signature, and `gh`, `glab`, `gt` and `fj` act as the right account, depending only on which folder you are working in.
 
 ## Why use it
 
 - You work for several clients, or for an employer and for yourself, and a commit in the wrong repository must never go out under the wrong email.
 - You want every commit signed and **Verified**, with a different key for each client if you choose.
-- You want `gh` and `glab` to use your work account in work folders and your personal account everywhere else, without logging in and out.
+- You want your forge CLI (`gh`, `glab`, `gt` for Gitea, or `fj` for Forgejo and Codeberg) to use your work account in work folders and your personal account everywhere else, without logging in and out.
 - You want a different SSH key for each client, and no chance that your agent offers the wrong one.
 - You want the short git aliases, worktree helpers and a few good tools (lazygit, hunk) in one step, with each download checked.
 
@@ -41,9 +41,9 @@ Your work lives under `~/Projects/<Context>/<Provider>/`. A **Context** is who t
 
 A project can carry a signing key, and git signs commits and tags with it. If you give a master key, workbench-git finds its signing subkey for you when workbench-gpg is installed. [Commit signing](docs/signing.md) covers one key versus a key per client.
 
-### `gh` and `glab` that follow the folder
+### Forge CLIs that follow the folder
 
-A project can have its own `gh` or `glab` login. direnv switches to it when you enter the folder. [CLI contexts](docs/cli-contexts.md) explains the setup, and the opt-in to export a token.
+A project can have its own `gh`, `glab`, `gt` or `fj` login. direnv switches to it when you enter the folder. [CLI contexts](docs/cli-contexts.md) explains the setup, and the opt-in to export a token.
 
 ### A per-project SSH key
 
@@ -55,7 +55,7 @@ One walkthrough takes you from choosing names to a Verified commit, across git, 
 
 ### Aliases, worktrees and tools
 
-About forty short aliases (`gst`, `gco`, `gcm` and so on), `gwt` and `gwt-cd` for worktrees, and `git-cleanup` for stale branches. `wb tools install` adds `gh`, `glab`, `yq`, `lazygit` and `hunk`, each checked as it downloads. `lg` opens lazygit, and `git-use-hunk` makes hunk your diff viewer. See [Tools](docs/tools.md) and the [Reference](docs/reference.md).
+About forty short aliases (`gst`, `gco`, `gcm` and so on), `gwt` and `gwt-cd` for worktrees, and `git-cleanup` for stale branches. `wb tools install` adds `gh`, `glab`, `gt`, `fj`, `yq`, `lazygit` and `hunk`, each checked as it downloads (`fj` asks first, because its releases have no checksums to check). `lg` opens lazygit, and `git-use-hunk` makes hunk your diff viewer. See [Tools](docs/tools.md) and the [Reference](docs/reference.md).
 
 ## Guides
 
@@ -63,9 +63,9 @@ About forty short aliases (`gst`, `gco`, `gcm` and so on), `gwt` and `gwt-cd` fo
 |---|---|---|
 | [Projects](docs/projects.md) | You want to understand Contexts and Providers, or add, change or remove one. | `wb module docs git projects` |
 | [Commit signing](docs/signing.md) | You want commits signed, or need to choose between one key and many. | `wb module docs git signing` |
-| [CLI contexts](docs/cli-contexts.md) | `gh` or `glab` must use a different account in a different folder. | `wb module docs git cli-contexts` |
+| [CLI contexts](docs/cli-contexts.md) | `gh`, `glab`, `gt` or `fj` must use a different account in a different folder. | `wb module docs git cli-contexts` |
 | [Setting up a new employer or client](docs/new-identity.md) | You are starting work for someone new. | `wb module docs git new-identity` |
-| [Tools](docs/tools.md) | You want `gh`, `glab`, `yq`, lazygit or hunk, and how each is checked. | `wb module docs git tools` |
+| [Tools](docs/tools.md) | You want `gh`, `glab`, `gt`, `fj`, `yq`, lazygit or hunk, and how each is checked. | `wb module docs git tools` |
 | [Reference](docs/reference.md) | You want every function, alias, installer, setting and file. | `wb module docs git reference` |
 | [Upgrading](docs/upgrading.md) | You are moving from a version that used a post-deploy hook. | `wb module docs git upgrading` |
 
@@ -82,7 +82,7 @@ About forty short aliases (`gst`, `gco`, `gcm` and so on), `gwt` and `gwt-cd` fo
 - `git`.
 - `yq` version 4 (mikefarah/yq), for the project commands. `wb tools install yq` installs it. Without it, `wb functions` lists those commands under "available once tooling is installed". They are still defined, and running one prints the specific error.
 - `gpg`, to turn on commit signing. Without it, a key is saved and signing stays off, with a warning.
-- `direnv`, and `gh` or `glab`, for CLI contexts only. `wb tools install direnv` and `wb tools install gh` (or `glab`) install them.
+- `direnv`, and the forge CLI you wire (`gh`, `glab`, `gt` or `fj`), for CLI contexts only. `wb tools install direnv` and `wb tools install gh` (or `glab`, `gt`, `fj`) install them.
 - `curl` and `tar` for the installers, and `unzip` on macOS for the `gh` fallback.
 
 ## Working on this module

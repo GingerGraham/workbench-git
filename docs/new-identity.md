@@ -20,7 +20,7 @@ No single workbench command does all of that, because it touches four modules. T
 | A folder per Context and Provider, with an identity | workbench-git | [Projects](projects.md) |
 | A signing key | workbench-gpg, or an existing key | [Commit signing](signing.md) |
 | An SSH key, and the choice of agent | **You.** workbench does not generate SSH keys | [Projects](projects.md#the-per-project-ssh-key), [SSH agents](https://github.com/GingerGraham/workbench-ssh/blob/main/docs/agents.md) |
-| A `gh` or `glab` login per folder | workbench-git wires it. You log in | [CLI contexts](cli-contexts.md) |
+| A `gh`, `glab`, `gt` or `fj` login per folder | workbench-git wires it. You log in | [CLI contexts](cli-contexts.md) |
 | A password-manager CLI, to back up or restore the key | workbench-security installs it | [Password managers](https://github.com/GingerGraham/workbench-security/blob/main/docs/password-managers.md) |
 
 Needs workbench-git, workbench-gpg and workbench-ssh for the full route. workbench-git works alone with any key you already have.
@@ -103,7 +103,7 @@ git-add-project Acme GitHub you@acme.example 0xABCD1234EF567890 --ssh-key "~/.ss
 git-add-project Acme AzureDevOps you@acme.example 0xABCD1234EF567890 --ssh-key "~/.ssh/id_ed25519_acme"
 ```
 
-In a terminal, each command asks about a CLI. For GitHub, press Enter to accept `gh`. For Azure DevOps, press Enter to choose none, because there is no `gh` or `glab` to wire. The folders are created, and the identity applies inside them straight away.
+In a terminal, each command asks about a CLI. For GitHub, press Enter to accept `gh`. For Azure DevOps, press Enter to choose none, because there is no forge CLI to wire. The folders are created, and the identity applies inside them straight away.
 
 Check:
 

@@ -527,12 +527,12 @@ _wb_alias_availability --needs "yq v4 (mikefarah/yq)" --install yq \
 # builds its --needs text from _git_cli_or_list at source time.
 
 # _git_cli_list — supported CLIs, space-separated, in prompt order.
-_git_cli_list() { echo "gh glab"; }
+_git_cli_list() { echo "gh glab gt fj"; }
 
 # _git_cli_known <cli> — 0 when <cli> is supported.
 _git_cli_known() {
     case "${1:-}" in
-        gh|glab) return 0 ;;
+        gh|glab|gt|fj) return 0 ;;
     esac
     return 1
 }
@@ -552,24 +552,57 @@ _git_cli_or_list() {
     echo "${joined:+${joined} or }${previous}"
 }
 
-# _git_cli_present <cli> — 0 when <cli> is installed. `command -v` only,
-# because this runs at shell start through _git_cli_wiring_ready.
-_git_cli_present() { command -v "${1}" &>/dev/null; }
+# _git_cli_identity_ok <cli> — 0 when the <cli> on PATH is the tool this
+# module means. Only for names other tools also use: Graphite ships a `gt`,
+# and several unrelated projects ship an `fj`. Callers check `command -v`
+# first. The same probes are inlined in shell/installers.sh and
+# shell/completions/ (they load before this file can be relied on);
+# tests/check-cli-descriptors.sh keeps the three in step.
+#   gt: its --version output names Gitea (in the release URL line).
+#   fj: it has no --version flag; `fj version --verbose` prints a user agent
+#       line, "forgejo-cli/<version> (...)".
+_git_cli_identity_ok() {
+    local out
+    case "${1:-}" in
+        gt)
+            out="$(gt --version 2>/dev/null)"
+            printf '%s\n' "${out}" | grep -qi "gitea"
+            ;;
+        fj)
+            out="$(fj version --verbose 2>/dev/null)"
+            printf '%s\n' "${out}" | grep -qi "forgejo-cli"
+            ;;
+        *) return 0 ;;
+    esac
+}
 
-# _git_cli_any_present — 0 when any supported CLI is installed.
+# _git_cli_present <cli> [fast] — 0 when the right <cli> is installed. The
+# identity check runs the binary, so it is skipped at shell start
+# (_git_cli_any_present passes "fast").
+_git_cli_present() {
+    command -v "${1}" &>/dev/null || return 1
+    [[ "${2:-}" == "fast" ]] && return 0
+    _git_cli_identity_ok "${1}"
+}
+
+# _git_cli_any_present — 0 when any supported CLI is installed. `command -v`
+# only, because this runs at shell start through _git_cli_wiring_ready.
 _git_cli_any_present() {
     local c
     for c in $(_git_cli_list); do
-        _git_cli_present "${c}" && return 0
+        _git_cli_present "${c}" fast && return 0
     done
     return 1
 }
 
 # Provider → inferred CLI. Case-insensitive. Empty output means "no inference".
+# No cross-inference: gt needs Gitea 28 or newer, and Forgejo has diverged.
 _git_infer_cli() {
     case "$(_str_lower "${1:-}")" in
-        github) echo "gh" ;;
-        gitlab) echo "glab" ;;
+        github)           echo "gh" ;;
+        gitlab)           echo "glab" ;;
+        gitea)            echo "gt" ;;
+        forgejo|codeberg) echo "fj" ;;
         *) echo "" ;;
     esac
 }
@@ -579,15 +612,29 @@ _git_cli_default_host() {
     case "${1:-}" in
         gh)   echo "github.com" ;;
         glab) echo "gitlab.com" ;;
+        gt)   echo "gitea.com" ;;
+        fj)   echo "codeberg.org" ;;
     esac
 }
 
 # _git_cli_cred_cmd <cli> — the value for git's credential.<url>.helper, or
-# nothing when the CLI has no git credential helper.
+# nothing when the CLI has no git credential helper. fj is probed, because
+# upstream has none yet (forgejo-cli#434): this runs fj, so it is called only
+# from wiring commands, never at shell start.
 _git_cli_cred_cmd() {
+    local auth_help=""
     case "${1:-}" in
         gh)   echo "!gh auth git-credential" ;;
         glab) echo "!glab auth git-credential" ;;
+        gt)   echo "!gt auth git-credential" ;;
+        fj)
+            if _git_cli_present fj; then
+                auth_help="$(fj auth --help 2>/dev/null)"
+                case "${auth_help}" in
+                    *git-credential*) echo "!fj auth git-credential" ;;
+                esac
+            fi
+            ;;
     esac
 }
 
@@ -597,13 +644,20 @@ _git_cli_active_dir() {
     case "${1:-}" in
         gh)   echo "${GH_CONFIG_DIR:-}" ;;
         glab) echo "${GLAB_CONFIG_DIR:-}" ;;
+        gt)   echo "${GITEA_CLI_CONFIG_DIR:-}" ;;
+        fj)   echo "${WORKBENCH_GIT_FJ_DATA_HOME:-}" ;;
     esac
 }
 
 # _git_cli_store_dir <cli> <cli-config-dir> — where the CLI's own files sit
-# inside the per-Context directory. --adopt copies into this.
+# inside the per-Context directory. --adopt copies into this. fj keeps its
+# logins in <XDG_DATA_HOME>/forgejo-cli/; the shim points XDG_DATA_HOME at
+# the per-Context directory (workbench-core D153).
 _git_cli_store_dir() {
-    echo "${2}"
+    case "${1:-}" in
+        fj) echo "${2}/forgejo-cli" ;;
+        *)  echo "${2}" ;;
+    esac
 }
 
 # _git_cli_adopt_candidates <cli> <slug> — places an existing login may be,
@@ -618,17 +672,26 @@ _git_cli_adopt_candidates() {
             echo "${HOME}/.config/glab-${2}"
             echo "${HOME}/.config/glab-cli"
             ;;
+        gt)
+            echo "${HOME}/.config/gitea-cli-${2}"
+            echo "${HOME}/.config/gitea-cli"
+            ;;
+        fj)
+            echo "${XDG_DATA_HOME:-${HOME}/.local/share}/forgejo-cli"
+            ;;
     esac
 }
 
 # _git_cli_auth_state <cli> <cli-config-dir> <host> — prints stored, none or
-# ? (can't tell). Never prompts, never uses the network.
+# ? (can't tell). Never prompts, never uses the network. gt and fj read their
+# own files: no process runs, so there is no keyring prompt either.
 _git_cli_auth_state() {
     local cli="$1" dir="$2" host="${3:-}"
+    local want="${host:-$(_git_cli_default_host "${cli}")}"
     case "${cli}" in
         gh)
-            _git_cli_present gh || { echo "?"; return 0; }
-            if GH_CONFIG_DIR="${dir}" GH_HOST="${host:-github.com}" gh auth token &>/dev/null; then
+            _git_cli_present gh fast || { echo "?"; return 0; }
+            if GH_CONFIG_DIR="${dir}" GH_HOST="${want}" gh auth token &>/dev/null; then
                 echo "stored"
             else
                 echo "none"
@@ -637,8 +700,46 @@ _git_cli_auth_state() {
         glab)
             [[ -s "${dir}/config.yml" ]] && echo "stored" || echo "none"
             ;;
+        gt)
+            # hosts.yml has one key per instance: "https://<host>[:port]:".
+            # The token itself may be in the keyring.
+            grep -qF "://${want}:" "${dir}/hosts.yml" 2>/dev/null && echo "stored" || echo "none"
+            ;;
+        fj)
+            # keys.json has one entry per host: "<host>[:port]": {...}.
+            grep -qF "\"${want}\":" "${dir}/forgejo-cli/keys.json" 2>/dev/null && echo "stored" || echo "none"
+            ;;
         *)
             echo "?"
+            ;;
+    esac
+}
+
+# _git_cli_login_hint <cli> <host> — the command to log in from the project.
+_git_cli_login_hint() {
+    local cli="$1" host="${2:-}"
+    case "${cli}" in
+        gt) echo "gt auth login --host https://${host:-gitea.com}" ;;
+        fj) echo "fj --host ${host:-codeberg.org} auth login    # or: auth add-token" ;;
+        *)  echo "${cli} auth login" ;;
+    esac
+}
+
+# _git_cli_verify_hint <cli> — the command that shows who is logged in.
+_git_cli_verify_hint() {
+    case "${1:-}" in
+        fj) echo "fj auth list" ;;
+        *)  echo "${1} auth status" ;;
+    esac
+}
+
+# _git_cli_wiring_note <cli> — printed once after wiring, for what differs.
+_git_cli_wiring_note() {
+    case "${1:-}" in
+        fj)
+            if [[ "${WORKBENCH_OS:-}" == "Mac" ]]; then
+                log_warn "On macOS, fj keeps one login store for every Context (it ignores XDG_DATA_HOME). Projects wired to fj share it."
+            fi
             ;;
     esac
 }
@@ -1076,12 +1177,17 @@ _git_write_credential_helper() {
     git config --file "${profile_path}" --add "${section_key}" "${cred_cmd}"
 }
 
+# Only a section holding this CLI's own helper is removed, so a CLI that has
+# none (fj, for now) never takes out helper lines the user put there, and a
+# helper written while fj had one is still removed after fj is uninstalled.
 _git_remove_credential_helper() {
     local profile_path="$1" cli="$2" host="${3:-}"
     _git_cli_known "${cli}" || return 0
-    [[ -n "$(_git_cli_cred_cmd "${cli}")" ]] || return 0
     [[ -f "${profile_path}" ]] || return 0
-    git config --file "${profile_path}" --remove-section "credential.https://${host:-$(_git_cli_default_host "${cli}")}" 2>/dev/null || true
+    local section="credential.https://${host:-$(_git_cli_default_host "${cli}")}"
+    git config --file "${profile_path}" --get-all "${section}.helper" 2>/dev/null \
+        | grep -qxF "!${cli} auth git-credential" || return 0
+    git config --file "${profile_path}" --remove-section "${section}" 2>/dev/null || true
 }
 
 # Create or drop the sentinel file whose existence gates the direnv-absent
@@ -1151,6 +1257,8 @@ _git_wire_project_cli() {
     # is still empty — reachable from every caller, not just the explicit
     # --adopt flag.
     [[ "${skip_adopt_probe}" == "true" ]] || _git_probe_adopt_candidate "${cli}" "${context}" "${cli_dir}"
+
+    _git_cli_wiring_note "${cli}"
 }
 
 # Clear CLI wiring for a project: manifest fields, credential helper,
@@ -1440,7 +1548,7 @@ git-add-project() {
         fi
 
         if [[ -n "${chosen_cli}" ]]; then
-            _read_prompt "Non-default host for ${chosen_cli} (Enter to skip): " chosen_host
+            _read_prompt "Host for ${chosen_cli} (Enter for $(_git_cli_default_host "${chosen_cli}")): " chosen_host
 
             _git_manifest_update_field "${context}" "${provider}" cli "${chosen_cli}"
             [[ -n "${chosen_host}" ]] && _git_manifest_update_field "${context}" "${provider}" cli_host "${chosen_host}"
@@ -1449,6 +1557,8 @@ git-add-project() {
             _git_regenerate_envrc
 
             local cd_hint; cd_hint="cd $(_git_project_dir "${context}" "${provider}")"
+            local login_hint; login_hint="$(_git_cli_login_hint "${chosen_cli}" "${chosen_host}")"
+            local verify_hint; verify_hint="$(_git_cli_verify_hint "${chosen_cli}")"
             command cat <<CLIEOF
 
   CLI wiring complete for ${context}/${provider}.
@@ -1457,9 +1567,9 @@ git-add-project() {
   right store:
 
     ${cd_hint}
-    ${chosen_cli} auth login
+    ${login_hint}
 
-  Verify with:  ${chosen_cli} auth status
+  Verify with:  ${verify_hint}
 
 CLIEOF
         fi
@@ -1468,7 +1578,7 @@ CLIEOF
 
 # Add CLI wiring to an existing project.
 #
-# Usage: git-add-project-cli <context> <provider> [--cli gh|glab|…] [--host <hostname>] [--adopt <path>]
+# Usage: git-add-project-cli <context> <provider> [--cli gh|glab|gt|fj] [--host <hostname>] [--adopt <path>]
 #
 git-add-project-cli() {
     local context="${1:-}" provider="${2:-}"
@@ -1531,7 +1641,7 @@ git-add-project-cli() {
     fi
 
     if [[ -z "${host}" && -t 0 ]]; then
-        _read_prompt "Non-default host for ${cli} (Enter to skip): " host
+        _read_prompt "Host for ${cli} (Enter for $(_git_cli_default_host "${cli}")): " host
     fi
 
     _git_manifest_update_field "${context}" "${provider}" cli "${cli}"
@@ -1548,6 +1658,8 @@ git-add-project-cli() {
     fi
 
     local cd_hint; cd_hint="cd $(_git_project_dir "${context}" "${provider}")"
+    local login_hint; login_hint="$(_git_cli_login_hint "${cli}" "${host}")"
+    local verify_hint; verify_hint="$(_git_cli_verify_hint "${cli}")"
     command cat <<CLIEOF
 
   CLI wiring complete for ${context}/${provider}.
@@ -1556,9 +1668,9 @@ git-add-project-cli() {
   right store:
 
     ${cd_hint}
-    ${cli} auth login
+    ${login_hint}
 
-  Verify with:  ${cli} auth status
+  Verify with:  ${verify_hint}
 
 CLIEOF
 }
@@ -1591,7 +1703,7 @@ git-remove-project-cli() {
 #
 # Usage: git-update-project <context> <provider> [--email <e>] [--signing-key <k>]
 #                            [--name <n>] [--ssh-key <path|none>]
-#                            [--cli <gh|glab|…|none>] [--cli-host <hostname>]
+#                            [--cli <gh|glab|gt|fj|none>] [--cli-host <hostname>]
 #
 git-update-project() {
     local context="${1:-}" provider="${2:-}"

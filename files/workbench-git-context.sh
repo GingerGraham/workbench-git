@@ -7,7 +7,7 @@
 # stdlib before evaluating any .envrc, and dispatches `use foo <args>` to a
 # function named `use_foo`. This file backs:
 #
-#   use git_context <gh|glab> <context-slug> [host]
+#   use git_context <gh|glab|gt|fj> <context-slug> [host]
 #
 # See this repo's README.md#cli-context.
 #
@@ -28,7 +28,7 @@ use_git_context() {
     local base="${HOME}/.config/git"
 
     [[ -z "${cli}" || -z "${ctx}" ]] && {
-        log_status "use git_context: usage: use git_context <gh|glab> <context> [host]"
+        log_status "use git_context: usage: use git_context <gh|glab|gt|fj> <context> [host]"
         return 1
     }
 
@@ -66,6 +66,27 @@ use_git_context() {
         glab)
             export GLAB_CONFIG_DIR="${base}/glab/${ctx}"
             [[ -n "${host}" ]] && export GITLAB_HOST="${host}"
+            :
+            ;;
+        gt)
+            export GITEA_CLI_CONFIG_DIR="${base}/gt/${ctx}"
+            # gt takes the instance as a URL; workbench-git hosts are
+            # hostname[:port] and https (workbench-core D153).
+            [[ -n "${host}" ]] && export GITEA_CLI_HOST="https://${host}"
+            :
+            ;;
+        fj)
+            # fj has no variable for its keys file; it uses
+            # $XDG_DATA_HOME/forgejo-cli/keys.json. Exporting XDG_DATA_HOME
+            # here would move every tool's data in the project tree, so a
+            # workbench-git shim, first on PATH, sets it for fj's own process
+            # only (files/shims/fj). macOS fj ignores XDG_DATA_HOME, so no
+            # shim there. fj picks its host from the git remote; there is no
+            # host variable to set.
+            export WORKBENCH_GIT_FJ_DATA_HOME="${base}/fj/${ctx}"
+            if [[ "$(uname -s)" == "Linux" ]]; then
+                PATH_add "${HOME}/.local/share/workbench/modules/git/files/shims"
+            fi
             :
             ;;
         *)
