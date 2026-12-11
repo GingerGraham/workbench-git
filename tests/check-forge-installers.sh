@@ -169,8 +169,9 @@ run_suite() { # <shell name>
     else fail "${tag} gt on Debian arm64"; show; fi
 
     run "${sh}" FUNC=install-gt DISTRO=suse ARCH=x86_64 PM=zypper
-    if called "^zypper install -y --allow-unsigned-rpm .*gitea-cli-2.1.0-1.x86_64.rpm"; then
-        ok "${tag} gt, openSUSE: zypper with --allow-unsigned-rpm (the .rpm carries no signature)"
+    if called "fetch_verified ${GT_BASE}/gitea-cli-2.1.0-linux-amd64 sums:${GT_BASE}/checksums.txt" \
+        && ! called "^zypper" && ! called "\.rpm" && [[ -x "${WORK}/home/.local/bin/gt" ]]; then
+        ok "${tag} gt, openSUSE: the checksummed binary, not the unsigned .rpm, and no zypper call"
     else fail "${tag} gt on openSUSE"; show; fi
 
     run "${sh}" FUNC=install-gt DISTRO=arch ARCH=x86_64 PM=pacman

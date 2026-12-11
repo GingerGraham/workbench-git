@@ -572,9 +572,9 @@ _git_foreign_same_name() {
 }
 
 # ── Gitea CLI (gt) ────────────────────────────────────────────────────────────
-# Fedora/RHEL and openSUSE: the .rpm from the release; Debian/Ubuntu: the
-# .deb; Arch: the official package; macOS: Homebrew. Anything else, or if
-# those fail: Homebrew if present, then the release binary into
+# Fedora/RHEL: the .rpm from the release; Debian/Ubuntu: the .deb; Arch: the
+# official package; macOS: Homebrew. Anything else (openSUSE included), or
+# if those fail: Homebrew if present, then the release binary into
 # ~/.local/bin/gt. Every download is checked against the release's
 # checksums.txt. No install script (upstream's checks a checksum too, but
 # curl-pipe is a last resort here and not needed).
@@ -583,7 +583,9 @@ _git_foreign_same_name() {
 # arch>.rpm, gitea-cli_<ver>_<deb arch>.deb, gitea-cli-<ver>-linux-<arch>
 # (a bare binary, not an archive) and checksums.txt. The .rpm carries no
 # signature, so dnf's local-package check has nothing to verify and the
-# SHA-256 above is the integrity check, as for glab's .rpm.
+# SHA-256 above is the integrity check, as for glab's .rpm. zypper refuses an
+# unsigned local .rpm unless its signature check is switched off, which this
+# module's CI forbids, so openSUSE takes the checksummed binary instead.
 
 _GT_API="https://gitea.com/api/v1/repos/gitea/cli"
 _GT_BREW="gitea-cli"
@@ -626,7 +628,6 @@ _gt-install-package() {
         deb) ${elevation_cmd} apt-get install -y "${_GIT_FORGE_FILE}" ;;
         rpm)
             case "${PACKAGE_MANAGER:-}" in
-                zypper) ${elevation_cmd} zypper install -y --allow-unsigned-rpm "${_GIT_FORGE_FILE}" ;;
                 yum)    ${elevation_cmd} yum install -y "${_GIT_FORGE_FILE}" ;;
                 *)      ${elevation_cmd} dnf install -y "${_GIT_FORGE_FILE}" ;;
             esac
@@ -666,7 +667,7 @@ install-gt() {
             ;;
         Linux)
             case "${WORKBENCH_DISTRO}" in
-                rhel|suse) _gt-install-package rpm && ok=0 ;;
+                rhel)   _gt-install-package rpm && ok=0 ;;
                 debian)    _gt-install-package deb && ok=0 ;;
                 arch)
                     local elevation_cmd; elevation_cmd="$(get-elevation-command)" || return 1

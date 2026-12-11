@@ -26,6 +26,25 @@ check_no=0
 ok()   { check_no=$((check_no + 1)); echo "OK:   [$check_no] $*"; }
 fail() { check_no=$((check_no + 1)); echo "FAIL: [$check_no] $*"; FAILED=$((FAILED + 1)); }
 
+# with_timeout <seconds> <command...> — runs the command and kills it after
+# <seconds>, returning 124. `timeout` is not on macOS, and a recursing shim
+# would otherwise hang this suite. The watcher's output goes to /dev/null so
+# it never holds a $(...) capture open.
+with_timeout() {
+    local seconds="$1" pid watcher rc
+    shift
+    "$@" &
+    pid=$!
+    ( sleep "${seconds}"; kill "${pid}" ) >/dev/null 2>&1 &
+    watcher=$!
+    wait "${pid}"
+    rc=$?
+    kill "${watcher}" >/dev/null 2>&1
+    wait "${watcher}" >/dev/null 2>&1
+    [[ "${rc}" -ge 128 ]] && rc=124
+    return "${rc}"
+}
+
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT
 
@@ -88,12 +107,12 @@ arg=[codeberg.org]" ]] && ok "${tag} with WORKBENCH_GIT_FJ_DATA_HOME, the real f
     # ── 4. the shim directory twice on PATH, once through a symlink ─────────
     local looped="${SHIMS}:${WORK}/shims-link:${REAL}:/usr/bin:/bin"
     rc=0
-    got="$(timeout 5 env -i HOME="${WORK}" PATH="${looped}" WORKBENCH_GIT_FJ_DATA_HOME=/tmp/ctx "${sh}" -c 'fj one' 2>&1)" || rc=$?
+    got="$(with_timeout 5 env -i HOME="${WORK}" PATH="${looped}" WORKBENCH_GIT_FJ_DATA_HOME=/tmp/ctx "${sh}" -c 'fj one' 2>&1)" || rc=$?
     [[ "${rc}" -eq 0 && "${got}" == *"XDG_DATA_HOME=/tmp/ctx"* ]] \
         && ok "${tag} the shim directory twice on PATH (once a symlink): no recursion, real fj reached" \
         || fail "${tag} duplicate-PATH case: rc=${rc} (124 = looped), output: ${got}"
     rc=0
-    got="$(cd "${WORK}" && timeout 5 env -i HOME="${WORK}" PATH="shims:${REAL}:/usr/bin:/bin" WORKBENCH_GIT_FJ_DATA_HOME=/tmp/ctx "${sh}" -c 'fj one' 2>&1)" || rc=$?
+    got="$(cd "${WORK}" && with_timeout 5 env -i HOME="${WORK}" PATH="shims:${REAL}:/usr/bin:/bin" WORKBENCH_GIT_FJ_DATA_HOME=/tmp/ctx "${sh}" -c 'fj one' 2>&1)" || rc=$?
     [[ "${rc}" -eq 0 && "${got}" == *"XDG_DATA_HOME=/tmp/ctx"* ]] \
         && ok "${tag} ...and with the shim directory spelled as a relative PATH entry" \
         || fail "${tag} relative-PATH case: rc=${rc}, output: ${got}"
