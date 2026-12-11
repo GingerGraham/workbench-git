@@ -4,6 +4,8 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-11
+
 ### Added
 
 - **CLI contexts for `gt` (Gitea) and `fj` (Forgejo, Codeberg)**, next to `gh`
