@@ -2,8 +2,8 @@
 # shell/git.sh — workbench-git
 # Git tool configuration — aliases and helper functions.
 # Registered at tier: tools (workbench.yml) — sourced unconditionally by
-# the loader; individual functions below guard on `command -v git`/`gh`/
-# `glab` themselves where it matters.
+# the loader; individual functions below guard on `command -v git` and on
+# the CLI-context CLIs (gh, glab, …) themselves where it matters.
 #
 # Project management functions manage three things in sync:
 #   1. ~/.config/git/projects.yml        — on-machine manifest (source of truth)
@@ -25,10 +25,11 @@
 # the module's defaults and project contexts, plus the interactive
 # `git-setup-identity` below for the values only you can supply.
 #
-# Projects with a `cli` (gh|glab) set additionally get, via the CLI wiring
-# routine (_git_wire_project_cli):
-#   4. ~/.config/git/<gh|glab>/<context-slug>/  — per-context CLI config dir
-#   5. <project-dir>/.envrc                     — direnv activation of it
+# Projects with a `cli` set (one of the CLI-context CLIs, see "CLI
+# descriptors" below) additionally get, via the CLI wiring routine
+# (_git_wire_project_cli):
+#   4. ~/.config/git/<cli>/<context-slug>/  — per-context CLI config dir
+#   5. <project-dir>/.envrc                 — direnv activation of it
 #   6. the [credential] section in the profile .inc from #3
 # See the "CLI context" section in this repo's README.md.
 #
@@ -514,10 +515,139 @@ _wb_alias_availability --needs "yq v4 (mikefarah/yq)" --install yq \
     git-remove-project \
     git-sync-projects
 
+# ── CLI descriptors ───────────────────────────────────────────────────────────
+# Every difference between the CLIs that CLI contexts support lives between
+# this line and "end CLI descriptors" below. Nothing else in this module
+# names a CLI in a case statement or a list of valid values
+# (tests/check-cli-descriptors.sh). Adding a CLI = this block, the case in
+# files/workbench-git-context.sh, install-/installed- in shell/installers.sh
+# and a cached completion in shell/completions/ (workbench-core D153).
+#
+# This block sits above the _wb_alias_availability calls because one of them
+# builds its --needs text from _git_cli_or_list at source time.
+
+# _git_cli_list — supported CLIs, space-separated, in prompt order.
+_git_cli_list() { echo "gh glab"; }
+
+# _git_cli_known <cli> — 0 when <cli> is supported.
+_git_cli_known() {
+    case "${1:-}" in
+        gh|glab) return 0 ;;
+    esac
+    return 1
+}
+
+# _git_cli_choices <char> — the list joined by one character: "/" for
+# prompts, "|" for usage text.
+_git_cli_choices() { _git_cli_list | tr ' ' "${1}"; }
+
+# _git_cli_or_list — the list as prose: "gh or glab", "gh, glab, gt or fj".
+# Plain bash, no external command: it runs at shell start.
+_git_cli_or_list() {
+    local c previous="" joined=""
+    for c in $(_git_cli_list); do
+        [[ -n "${previous}" ]] && joined="${joined:+${joined}, }${previous}"
+        previous="${c}"
+    done
+    echo "${joined:+${joined} or }${previous}"
+}
+
+# _git_cli_present <cli> — 0 when <cli> is installed. `command -v` only,
+# because this runs at shell start through _git_cli_wiring_ready.
+_git_cli_present() { command -v "${1}" &>/dev/null; }
+
+# _git_cli_any_present — 0 when any supported CLI is installed.
+_git_cli_any_present() {
+    local c
+    for c in $(_git_cli_list); do
+        _git_cli_present "${c}" && return 0
+    done
+    return 1
+}
+
+# Provider → inferred CLI. Case-insensitive. Empty output means "no inference".
+_git_infer_cli() {
+    case "$(_str_lower "${1:-}")" in
+        github) echo "gh" ;;
+        gitlab) echo "glab" ;;
+        *) echo "" ;;
+    esac
+}
+
+# _git_cli_default_host <cli> — the host used when cli_host is unset.
+_git_cli_default_host() {
+    case "${1:-}" in
+        gh)   echo "github.com" ;;
+        glab) echo "gitlab.com" ;;
+    esac
+}
+
+# _git_cli_cred_cmd <cli> — the value for git's credential.<url>.helper, or
+# nothing when the CLI has no git credential helper.
+_git_cli_cred_cmd() {
+    case "${1:-}" in
+        gh)   echo "!gh auth git-credential" ;;
+        glab) echo "!glab auth git-credential" ;;
+    esac
+}
+
+# _git_cli_active_dir <cli> — the store the current environment points the
+# CLI at (empty when none). Used to skip the adopt probe inside a project.
+_git_cli_active_dir() {
+    case "${1:-}" in
+        gh)   echo "${GH_CONFIG_DIR:-}" ;;
+        glab) echo "${GLAB_CONFIG_DIR:-}" ;;
+    esac
+}
+
+# _git_cli_store_dir <cli> <cli-config-dir> — where the CLI's own files sit
+# inside the per-Context directory. --adopt copies into this.
+_git_cli_store_dir() {
+    echo "${2}"
+}
+
+# _git_cli_adopt_candidates <cli> <slug> — places an existing login may be,
+# most specific first, one per line.
+_git_cli_adopt_candidates() {
+    case "${1:-}" in
+        gh)
+            echo "${HOME}/.config/gh-${2}"
+            echo "${HOME}/.config/gh"
+            ;;
+        glab)
+            echo "${HOME}/.config/glab-${2}"
+            echo "${HOME}/.config/glab-cli"
+            ;;
+    esac
+}
+
+# _git_cli_auth_state <cli> <cli-config-dir> <host> — prints stored, none or
+# ? (can't tell). Never prompts, never uses the network.
+_git_cli_auth_state() {
+    local cli="$1" dir="$2" host="${3:-}"
+    case "${cli}" in
+        gh)
+            _git_cli_present gh || { echo "?"; return 0; }
+            if GH_CONFIG_DIR="${dir}" GH_HOST="${host:-github.com}" gh auth token &>/dev/null; then
+                echo "stored"
+            else
+                echo "none"
+            fi
+            ;;
+        glab)
+            [[ -s "${dir}/config.yml" ]] && echo "stored" || echo "none"
+            ;;
+        *)
+            echo "?"
+            ;;
+    esac
+}
+# ── end CLI descriptors ───────────────────────────────────────────────────────
+
 # git-add-project-cli also needs the CLI it wires. --install names yq, the
-# usual missing piece; gh and glab have their own installers.
-_git_cli_wiring_ready() { _git_yq_present && { command -v gh &>/dev/null || command -v glab &>/dev/null; }; }
-_wb_alias_availability --needs "yq v4 (mikefarah/yq), and gh or glab" --install yq \
+# usual missing piece; each CLI has its own installer.
+_git_cli_wiring_ready() { _git_yq_present && _git_cli_any_present; }
+_wb_alias_availability --needs "yq v4 (mikefarah/yq), and $(_git_cli_or_list)" --install yq \
     _git_cli_wiring_ready git-add-project-cli
 
 _git_manifest() {
@@ -551,16 +681,7 @@ _git_profile_name() {
     echo "${1}-${2}" | tr '[:upper:]' '[:lower:]' | tr ' ' '-'
 }
 
-# ── CLI context helpers (gh/glab) ─────────────────────────────────────────────
-
-# Provider → inferred CLI. Case-insensitive. Empty output means "no inference".
-_git_infer_cli() {
-    case "$(_str_lower "${1:-}")" in
-        github) echo "gh" ;;
-        gitlab) echo "glab" ;;
-        *) echo "" ;;
-    esac
-}
+# ── CLI context helpers ───────────────────────────────────────────────────────
 
 # Context slug used to key CLI config directories: Personal → personal.
 # Uses _str_lower (Core API, bash-3.2/zsh-safe — not ${var,,}).
@@ -845,7 +966,7 @@ _git_regenerate_includes() {
     return 0
 }
 
-# ── functions: CLI context wiring (gh/glab) ───────────────────────────────────
+# ── functions: CLI context wiring ─────────────────────────────────────────────
 #
 # See "CLI context" in this repo's README.md for the full design.
 
@@ -869,10 +990,7 @@ _git_envrc_values_ok() {
     case "${slug}" in
         ''|*[!a-z0-9._-]*) log_error "Context '${slug}' must use only a-z 0-9 . _ - for CLI wiring"; return 1 ;;
     esac
-    case "${cli}" in
-        gh|glab) ;;
-        *) log_error "CLI must be gh or glab, not '${cli}'"; return 1 ;;
-    esac
+    _git_cli_known "${cli}" || { log_error "CLI must be $(_git_cli_or_list), not '${cli}'"; return 1; }
     if [[ -n "${host}" ]] && ! printf '%s' "${host}" | grep -Eq '^[A-Za-z0-9.-]+(:[0-9]+)?$'; then
         log_error "CLI host '${host}' must be a hostname, optionally with :port"
         return 1
@@ -882,8 +1000,8 @@ _git_envrc_values_ok() {
 # _git_allow_envrc <path>
 # direnv blocks a new or changed .envrc until it is allowed. This one was
 # just generated by workbench-git, on the user's own command, from their own
-# project settings, so allow it. Without this, gh/glab in the project used
-# the default ~/.config/gh store instead of the context's.
+# project settings, so allow it. Without this, the CLI in the project used
+# its own default store instead of the context's.
 _git_allow_envrc() {
     local envrc_path="$1"
     if ! command -v direnv &>/dev/null; then
@@ -941,15 +1059,17 @@ EOF
 # The bare "helper =" resets the inherited helper list so a globally
 # configured libsecret/store/osxkeychain helper isn't consulted first inside
 # the project tree — see the known limitation in this repo's README.
+# A CLI with no helper (_git_cli_cred_cmd prints nothing) leaves the profile
+# alone: a reset with nothing after it would leave git with no helper.
 _git_write_credential_helper() {
     local profile_path="$1" cli="$2" host="${3:-}"
-    local default_host cred_cmd
-    case "${cli}" in
-        gh)   default_host="github.com"; cred_cmd="!gh auth git-credential" ;;
-        glab) default_host="gitlab.com"; cred_cmd="!glab auth git-credential" ;;
-        *) log_error "_git_write_credential_helper: unknown CLI '${cli}'"; return 1 ;;
-    esac
-    local section_key="credential.https://${host:-${default_host}}.helper"
+    _git_cli_known "${cli}" || { log_error "_git_write_credential_helper: unknown CLI '${cli}'"; return 1; }
+    local cred_cmd; cred_cmd="$(_git_cli_cred_cmd "${cli}")"
+    if [[ -z "${cred_cmd}" ]]; then
+        log_info "${cli} has no git credential helper. git over HTTPS in this project keeps using your global helper (or use SSH)."
+        return 0
+    fi
+    local section_key="credential.https://${host:-$(_git_cli_default_host "${cli}")}.helper"
 
     git config --file "${profile_path}" --unset-all "${section_key}" 2>/dev/null || true
     git config --file "${profile_path}" --add "${section_key}" ""
@@ -958,14 +1078,10 @@ _git_write_credential_helper() {
 
 _git_remove_credential_helper() {
     local profile_path="$1" cli="$2" host="${3:-}"
-    local default_host
-    case "${cli}" in
-        gh)   default_host="github.com" ;;
-        glab) default_host="gitlab.com" ;;
-        *) return 0 ;;
-    esac
+    _git_cli_known "${cli}" || return 0
+    [[ -n "$(_git_cli_cred_cmd "${cli}")" ]] || return 0
     [[ -f "${profile_path}" ]] || return 0
-    git config --file "${profile_path}" --remove-section "credential.https://${host:-${default_host}}" 2>/dev/null || true
+    git config --file "${profile_path}" --remove-section "credential.https://${host:-$(_git_cli_default_host "${cli}")}" 2>/dev/null || true
 }
 
 # Create or drop the sentinel file whose existence gates the direnv-absent
@@ -1019,7 +1135,7 @@ _git_wire_project_cli() {
     local profile_name; profile_name="$(_git_profile_name "${context}" "${provider}")"
     local profile_path="${HOME}/.config/git/profiles/${profile_name}.inc"
     if [[ -f "${profile_path}" ]]; then
-        if ! command -v "${cli}" &>/dev/null; then
+        if ! _git_cli_present "${cli}"; then
             log_warn "${cli} is not installed — not changing git's credential helper for this project yet (git would have no helper). Install it (wb tools install ${cli}), then run: git-sync-projects"
         else
             _git_write_credential_helper "${profile_path}" "${cli}" "${host}"
@@ -1083,7 +1199,7 @@ _git_unwire_project_cli() {
     fi
 }
 
-# Copy an existing gh/glab config directory (hosts.yml / config.yml) into a
+# Copy an existing CLI config directory (hosts.yml / config.yml, …) into a
 # new per-context config dir. Never moves or deletes the source, never
 # overwrites a non-empty target.
 _git_adopt_cli_store() {
@@ -1109,15 +1225,12 @@ _git_find_adopt_candidate() {
     local cli="$1" context="$2"
     local slug; slug="$(_git_context_slug "${context}")"
     local c
-    if [[ "${cli}" == "gh" ]]; then
-        for c in "${HOME}/.config/gh-${slug}" "${HOME}/.config/gh"; do
-            [[ -n "$(command ls -A "${c}" 2>/dev/null)" ]] && { echo "${c}"; return 0; }
-        done
-    else
-        for c in "${HOME}/.config/glab-${slug}" "${HOME}/.config/glab-cli"; do
-            [[ -n "$(command ls -A "${c}" 2>/dev/null)" ]] && { echo "${c}"; return 0; }
-        done
-    fi
+    while IFS= read -r c; do
+        [[ -n "${c}" && -n "$(command ls -A "${c}" 2>/dev/null)" ]] && { echo "${c}"; return 0; }
+    done <<EOF
+$(_git_cli_adopt_candidates "${cli}" "${slug}")
+EOF
+    return 0
 }
 
 # Probe likely locations for an already-authenticated CLI store and offer to
@@ -1125,21 +1238,18 @@ _git_find_adopt_candidate() {
 # is empty and stdin is a TTY.
 _git_probe_adopt_candidate() {
     local cli="$1" context="$2" cli_dir="$3"
-    [[ -n "$(command ls -A "${cli_dir}" 2>/dev/null)" ]] && return 0
+    local store_dir; store_dir="$(_git_cli_store_dir "${cli}" "${cli_dir}")"
+    [[ -n "$(command ls -A "${store_dir}" 2>/dev/null)" ]] && return 0
     [[ -t 0 ]] || return 0
 
-    local active_dir=""
-    case "${cli}" in
-        gh)   active_dir="${GH_CONFIG_DIR:-}" ;;
-        glab) active_dir="${GLAB_CONFIG_DIR:-}" ;;
-    esac
+    local active_dir; active_dir="$(_git_cli_active_dir "${cli}")"
     [[ "${active_dir}" == "${HOME}/.config/git/${cli}/"* ]] && return 0
 
     local candidate; candidate="$(_git_find_adopt_candidate "${cli}" "${context}")"
     if [[ -n "${candidate}" ]]; then
         local ans=""
-        _read_prompt "Found an existing ${cli} config at ${candidate} — copy it into ${cli_dir}? [y/N]: " ans
-        [[ "$(_str_lower "${ans}")" == "y" ]] && _git_adopt_cli_store "${candidate}" "${cli_dir}"
+        _read_prompt "Found an existing ${cli} config at ${candidate} — copy it into ${store_dir}? [y/N]: " ans
+        [[ "$(_str_lower "${ans}")" == "y" ]] && _git_adopt_cli_store "${candidate}" "${store_dir}"
     fi
 }
 
@@ -1236,8 +1346,8 @@ git-list-projects() {
 # project-includes. --ssh-key makes git over SSH inside the project use that
 # private key (core.sshCommand in the profile).
 #
-# When stdin is a TTY and --no-cli was not given, also offers to wire the gh
-# or glab CLI for the new project (see _git_wire_project_cli). --no-cli skips
+# When stdin is a TTY and --no-cli was not given, also offers to wire a
+# forge CLI for the new project (see _git_wire_project_cli). --no-cli skips
 # the prompt entirely for scripted use.
 #
 git-add-project() {
@@ -1324,12 +1434,9 @@ git-add-project() {
                 *)    chosen_cli="${inferred_cli}" ;;
             esac
         else
-            _read_prompt "Configure a CLI for ${context}/${provider}? [gh/glab/none] (none): " ans
-            case "$(_str_lower "${ans}")" in
-                gh)   chosen_cli="gh" ;;
-                glab) chosen_cli="glab" ;;
-                *)    chosen_cli="" ;;
-            esac
+            _read_prompt "Configure a CLI for ${context}/${provider}? [$(_git_cli_choices /)/none] (none): " ans
+            ans="$(_str_lower "${ans}")"
+            if _git_cli_known "${ans}"; then chosen_cli="${ans}"; else chosen_cli=""; fi
         fi
 
         if [[ -n "${chosen_cli}" ]]; then
@@ -1361,7 +1468,7 @@ CLIEOF
 
 # Add CLI wiring to an existing project.
 #
-# Usage: git-add-project-cli <context> <provider> [--cli gh|glab] [--host <hostname>] [--adopt <path>]
+# Usage: git-add-project-cli <context> <provider> [--cli gh|glab|…] [--host <hostname>] [--adopt <path>]
 #
 git-add-project-cli() {
     local context="${1:-}" provider="${2:-}"
@@ -1384,7 +1491,7 @@ git-add-project-cli() {
     done
 
     if [[ -z "${context}" || -z "${provider}" ]]; then
-        log_error "Usage: git-add-project-cli <context> <provider> [--cli gh|glab] [--host <hostname>] [--adopt <path>]"
+        log_error "Usage: git-add-project-cli <context> <provider> [--cli $(_git_cli_choices '|')] [--host <hostname>] [--adopt <path>]"
         return 1
     fi
 
@@ -1398,7 +1505,7 @@ git-add-project-cli() {
     local existing_cli; existing_cli="$(_git_manifest_field "${context}" "${provider}" cli)"
     if [[ -n "${existing_cli}" ]]; then
         log_warn "Project ${context}/${provider} already has cli=${existing_cli} configured."
-        log_warn "Use: git-update-project ${context} ${provider} --cli <gh|glab>"
+        log_warn "Use: git-update-project ${context} ${provider} --cli <$(_git_cli_choices '|')>"
         return 0
     fi
 
@@ -1412,17 +1519,14 @@ git-add-project-cli() {
                 *)    cli="${inferred}" ;;
             esac
         else
-            _read_prompt "Configure a CLI for ${context}/${provider}? [gh/glab/none] (none): " ans
-            case "$(_str_lower "${ans}")" in
-                gh)   cli="gh" ;;
-                glab) cli="glab" ;;
-                *)    log_info "Skipped."; return 0 ;;
-            esac
+            _read_prompt "Configure a CLI for ${context}/${provider}? [$(_git_cli_choices /)/none] (none): " ans
+            ans="$(_str_lower "${ans}")"
+            if _git_cli_known "${ans}"; then cli="${ans}"; else log_info "Skipped."; return 0; fi
         fi
     fi
 
-    if [[ "${cli}" != "gh" && "${cli}" != "glab" ]]; then
-        log_error "Invalid --cli value '${cli}' (must be gh or glab)"
+    if ! _git_cli_known "${cli}"; then
+        log_error "Invalid --cli value '${cli}' (must be $(_git_cli_or_list))"
         return 1
     fi
 
@@ -1437,7 +1541,7 @@ git-add-project-cli() {
         _git_wire_project_cli "${context}" "${provider}" "${cli}" "${host}" true
         _git_regenerate_envrc
         local cli_dir; cli_dir="$(_git_cli_config_dir "${cli}" "${context}")"
-        _git_adopt_cli_store "${adopt_path}" "${cli_dir}"
+        _git_adopt_cli_store "${adopt_path}" "$(_git_cli_store_dir "${cli}" "${cli_dir}")"
     else
         _git_wire_project_cli "${context}" "${provider}" "${cli}" "${host}"
         _git_regenerate_envrc
@@ -1487,14 +1591,14 @@ git-remove-project-cli() {
 #
 # Usage: git-update-project <context> <provider> [--email <e>] [--signing-key <k>]
 #                            [--name <n>] [--ssh-key <path|none>]
-#                            [--cli <gh|glab|none>] [--cli-host <hostname>]
+#                            [--cli <gh|glab|…|none>] [--cli-host <hostname>]
 #
 git-update-project() {
     local context="${1:-}" provider="${2:-}"
     shift 2 2>/dev/null || true
 
     if [[ -z "${context}" || -z "${provider}" ]]; then
-        log_error "Usage: git-update-project <context> <provider> [--email <e>] [--signing-key <k>] [--name <n>] [--ssh-key <path|none>] [--cli <gh|glab|none>] [--cli-host <hostname>]"
+        log_error "Usage: git-update-project <context> <provider> [--email <e>] [--signing-key <k>] [--name <n>] [--ssh-key <path|none>] [--cli <$(_git_cli_choices '|')|none>] [--cli-host <hostname>]"
         return 1
     fi
 
@@ -1570,29 +1674,27 @@ git-update-project() {
                 fi
                 updated=true; shift 2 ;;
             --cli)
-                [[ -z "${2:-}" ]] && { log_error "--cli requires a value (gh|glab|none)"; return 1; }
-                case "${2}" in
-                    gh|glab)
-                        local prev_cli prev_host
-                        prev_cli="$(_git_manifest_field "${context}" "${provider}" cli)"
-                        prev_host="$(_git_manifest_field "${context}" "${provider}" cli_host)"
-                        if [[ -n "${prev_cli}" && "${prev_cli}" != "${2}" ]]; then
-                            _git_remove_credential_helper "${profile_path}" "${prev_cli}" "${prev_host}"
-                            local prev_cli_dir; prev_cli_dir="$(_git_cli_config_dir "${prev_cli}" "${context}")"
-                            log_warn "Previous ${prev_cli} config dir left in place (holds credentials, not auto-removed): ${prev_cli_dir}"
-                        fi
+                [[ -z "${2:-}" ]] && { log_error "--cli requires a value ($(_git_cli_choices '|')|none)"; return 1; }
+                if _git_cli_known "${2}"; then
+                    local prev_cli prev_host
+                    prev_cli="$(_git_manifest_field "${context}" "${provider}" cli)"
+                    prev_host="$(_git_manifest_field "${context}" "${provider}" cli_host)"
+                    if [[ -n "${prev_cli}" && "${prev_cli}" != "${2}" ]]; then
+                        _git_remove_credential_helper "${profile_path}" "${prev_cli}" "${prev_host}"
+                        local prev_cli_dir; prev_cli_dir="$(_git_cli_config_dir "${prev_cli}" "${context}")"
+                        log_warn "Previous ${prev_cli} config dir left in place (holds credentials, not auto-removed): ${prev_cli_dir}"
+                    fi
 
-                        _git_manifest_update_field "${context}" "${provider}" cli "${2}"
-                        local cur_host; cur_host="$(_git_manifest_field "${context}" "${provider}" cli_host)"
-                        _git_wire_project_cli "${context}" "${provider}" "${2}" "${cur_host}"
-                        _git_regenerate_envrc
-                        log_info "Updated cli → ${2}"
-                        ;;
-                    none)
-                        _git_unwire_project_cli "${context}" "${provider}"
-                        ;;
-                    *) log_error "--cli must be gh, glab, or none"; return 1 ;;
-                esac
+                    _git_manifest_update_field "${context}" "${provider}" cli "${2}"
+                    local cur_host; cur_host="$(_git_manifest_field "${context}" "${provider}" cli_host)"
+                    _git_wire_project_cli "${context}" "${provider}" "${2}" "${cur_host}"
+                    _git_regenerate_envrc
+                    log_info "Updated cli → ${2}"
+                elif [[ "${2}" == "none" ]]; then
+                    _git_unwire_project_cli "${context}" "${provider}"
+                else
+                    log_error "--cli must be one of $(_git_cli_list), or none"; return 1
+                fi
                 updated=true; shift 2 ;;
             --cli-host)
                 [[ -z "${2:-}" ]] && { log_error "--cli-host requires a value"; return 1; }
@@ -1723,23 +1825,10 @@ git-sync-projects() {
                 [[ -d "${cli_dir}"   ]] && cli_dir_s="✓" || cli_dir_s="✗ missing"
                 [[ -f "${envrc_path}" ]] && envrc_s="✓" || envrc_s="✗ missing"
 
-                if [[ "${cli}" == "gh" ]]; then
-                    if command -v gh &>/dev/null; then
-                        if GH_CONFIG_DIR="${cli_dir}" GH_HOST="${host:-github.com}" \
-                           gh auth token &>/dev/null; then
-                            auth_s="stored"
-                        else
-                            auth_s="none"
-                        fi
-                    else
-                        auth_s="?"
-                    fi
-                else
-                    [[ -s "${cli_dir}/config.yml" ]] && auth_s="stored" || auth_s="none"
-                fi
+                auth_s="$(_git_cli_auth_state "${cli}" "${cli_dir}" "${host}")"
 
                 local adopt_hint=""
-                if [[ "${auth_s}" == "none" && -z "$(command ls -A "${cli_dir}" 2>/dev/null)" ]]; then
+                if [[ "${auth_s}" == "none" && -z "$(command ls -A "$(_git_cli_store_dir "${cli}" "${cli_dir}")" 2>/dev/null)" ]]; then
                     local candidate; candidate="$(_git_find_adopt_candidate "${cli}" "${ctx}")"
                     [[ -n "${candidate}" ]] && adopt_hint=" (candidate store found at ${candidate} — see git-add-project-cli --adopt)"
                 fi
@@ -1790,7 +1879,7 @@ git-sync-projects() {
 }
 
 # ── direnv hook for CLI contexts ──────────────────────────────────────────────
-# CLI contexts (gh/glab wiring) rely entirely on direnv to activate per-project
+# CLI contexts rely entirely on direnv to activate per-project
 # — there is no chpwd/PROMPT_COMMAND fallback. If you have contexts
 # configured and nothing has hooked direnv into this shell yet — your own
 # rc file, workbench-shell, or another setup — hook it here, so this module
@@ -1798,7 +1887,7 @@ git-sync-projects() {
 # sentinel file rather than a yq read, to keep this eager path cheap.
 if [[ -f "$(_git_cli_sentinel_file)" ]]; then
     if ! command -v direnv &>/dev/null; then
-        log_warn "git: CLI contexts are configured but direnv is not installed — gh/glab credentials will not follow the working directory. Install direnv with your package manager (or 'wb tools install direnv' with workbench-shell registered)."
+        log_warn "git: CLI contexts are configured but direnv is not installed — CLI-context credentials will not follow the working directory. Install direnv with your package manager (or 'wb tools install direnv' with workbench-shell registered)."
     elif ! _wb_prompt_hook_registered _direnv_hook; then
         case "${WORKBENCH_SHELL:-}" in
             bash|zsh) eval "$(direnv hook "${WORKBENCH_SHELL}")" ;;

@@ -4,6 +4,13 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- **CLI-context wiring reads every per-CLI detail from one place.** The
+  `gh`/`glab` differences (default host, credential helper, adopt
+  locations, auth check) moved into a single block of descriptor functions,
+  ready for more CLIs (workbench-core D153). No behaviour change.
+
 ## [1.2.2] - 2026-12-10
 
 ### Fixed
