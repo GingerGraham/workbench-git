@@ -4,7 +4,32 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **CLI contexts for `gt` (Gitea) and `fj` (Forgejo, Codeberg)**, next to `gh`
+  and `glab` (workbench-core D153). `git-add-project`, `git-add-project-cli`
+  and `git-update-project --cli` accept `gt` and `fj`, infer them from a
+  Gitea, Forgejo or Codeberg Provider, and keep each Context's login in
+  `~/.config/git/<cli>/<context>/`. `gt` is pointed there with
+  `GITEA_CLI_CONFIG_DIR` and gets its scoped git credential helper. `fj` has
+  no setting for where it keeps logins and no credential helper, so on Linux
+  the project's `.envrc` puts a small `fj` command first on `PATH` that runs
+  the real `fj` with `XDG_DATA_HOME` set to the Context's directory for that
+  one process. On macOS `fj` ignores that setting, so every Context shares one
+  `fj` login, and wiring a project says so.
+- **`wb tools install gt` and `wb tools install fj`**, with `installed-gt`,
+  `installed-fj` and cached shell completions for both. Every `gt` download
+  is checked against the SHA-256 in the release's checksums file. Forgejo CLI
+  publishes no checksums, so its release binary is only downloaded after the
+  installer tells you so and you agree, and never without a terminal; a
+  package from your distribution or Homebrew is used first where there is one.
+  A different `gt` or `fj` on your `PATH` (Graphite's CLI is also `gt`) stops
+  the install, and is not treated as Gitea's or Forgejo's.
+
 ### Changed
+
+- **The host prompt shows the default host** for the CLI being wired, such as
+  `Host for fj (Enter for codeberg.org):`.
 
 - **CLI-context wiring reads every per-CLI detail from one place.** The
   `gh`/`glab` differences (default host, credential helper, adopt

@@ -8,8 +8,8 @@
 # under one "yq v4 (mikefarah/yq)" header with the install command; with
 # v4 they are listed normally; they stay callable either way; and the check
 # is not cached, so installing yq and rerunning works in the same shell.
-# git-add-project-cli also needs gh or glab, so it has a header of its own
-# and is listed once both yq v4 and a CLI are on PATH.
+# git-add-project-cli also needs a forge CLI (gh, glab, gt or fj), so it has
+# a header of its own and is listed once both yq v4 and a CLI are on PATH.
 #
 # Needs WB, MODULE_NAME, MODULE_URL, MODULE_BRANCH and MODULE_ROOT, set by
 # workbench-core's module CI ("add to core", step 8). That step runs only
@@ -62,7 +62,7 @@ UNGATED="git-cleanup git-setup-identity gwt gwt-cd"
 BLOCK_TITLE="[INFO] ${LABEL} — functions — available once tooling is installed:"
 NEEDS_HEADER="  yq v4 (mikefarah/yq)"
 INSTALL_HEADER="${NEEDS_HEADER} — install: wb tools install yq"
-CLI_NEEDS_HEADER="  yq v4 (mikefarah/yq), and gh or glab"
+CLI_NEEDS_HEADER="  yq v4 (mikefarah/yq), and gh, glab, gt or fj"
 CLI_INSTALL_HEADER="${CLI_NEEDS_HEADER} — install: wb tools install yq"
 
 # ── register the module, so core renders its installers.list ─────────────────
@@ -205,7 +205,7 @@ names_in block_names "${LOG}" ${GATED} ${CLI_GATED} \
 # ── 2. install hint, with and without an installer ───────────────────────────
 headers="$(block_lines "${LOG}" | grep -v '^    ' | LC_ALL=C sort)"
 [[ "${headers}" == "$(printf '%s\n%s' "${INSTALL_HEADER}" "${CLI_INSTALL_HEADER}" | LC_ALL=C sort)" ]] \
-    && ok "two headers, yq alone and yq with gh or glab, each ending '— install: wb tools install yq'" \
+    && ok "two headers, yq alone and yq with a forge CLI, each ending '— install: wb tools install yq'" \
     || { fail "block headers are '${headers}'"; show "${LOG}"; }
 
 mv "${INSTALLERS_LIST}" "${INSTALLERS_LIST}.aside"

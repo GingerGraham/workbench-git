@@ -88,6 +88,16 @@ case "$1" in
         _git_wire_project_cli Personal GitHub gh </dev/null
         echo "RC $?"
         ;;
+    gt)
+        mkdir -p "${HOME}/Projects/acme/Gitea"
+        _git_write_envrc acme Gitea gt git.example.org
+        echo "RC $?"
+        ;;
+    fj)
+        mkdir -p "${HOME}/Projects/acme/Codeberg"
+        _git_write_envrc acme Codeberg fj ""
+        echo "RC $?"
+        ;;
     bad-context)
         mkdir -p "${HOME}/Projects/a\$(touch x)/GitHub"
         _git_write_envrc 'a$(touch x)' GitHub gh ""
@@ -158,6 +168,20 @@ run_suite() { # <shell>
     grep -qx 'RC 0' "${WORK}/out.log" \
         && ok "[${sh_name}] ...and the wiring returns 0" \
         || { fail "[${sh_name}] wiring without direnv did not return 0"; show; }
+
+    # ── 3b. gt and fj are accepted, and written the same way ────────────────
+    run_driver "${sh}" gt yes
+    GT_ENVRC="${WORK}/home/Projects/acme/Gitea/.envrc"
+    [[ -f "${GT_ENVRC}" ]] && grep -qx 'use git_context gt acme git.example.org' "${GT_ENVRC}" \
+        && [[ "$(cat "${WORK}/direnv.log")" == "allow ${GT_ENVRC}" ]] \
+        && ok "[${sh_name}] gt is accepted: 'use git_context gt acme git.example.org', allowed" \
+        || { fail "[${sh_name}] gt .envrc missing, wrong, or not allowed"; show; }
+    run_driver "${sh}" fj yes
+    FJ_ENVRC="${WORK}/home/Projects/acme/Codeberg/.envrc"
+    [[ -f "${FJ_ENVRC}" ]] && grep -qx 'use git_context fj acme' "${FJ_ENVRC}" \
+        && [[ "$(cat "${WORK}/direnv.log")" == "allow ${FJ_ENVRC}" ]] \
+        && ok "[${sh_name}] fj is accepted: 'use git_context fj acme', allowed" \
+        || { fail "[${sh_name}] fj .envrc missing, wrong, or not allowed"; show; }
 
     # ── 4. values that could carry shell syntax are refused ─────────────────
     local scenario envrc what

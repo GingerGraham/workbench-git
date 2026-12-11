@@ -1,20 +1,37 @@
-# CLI contexts: `gh` and `glab` that follow the folder
+# CLI contexts: forge CLIs that follow the folder
 
-This page explains how to make the GitHub CLI (`gh`) and the GitLab CLI (`glab`) use the right account depending on the folder you are in, and covers every command for it.
+This page explains how to make the GitHub CLI (`gh`), the GitLab CLI (`glab`), the Gitea CLI (`gt`) and the Forgejo CLI (`fj`) use the right account depending on the folder you are in, and covers every command for it.
 
 ## The problem
 
-`gh` and `glab` each keep one login. If you use a personal account and a work account on GitHub, or a separate account for each client, you have to log out and in by hand, or remember to switch. [Projects](projects.md) already fix your commit identity by folder, but identity and authentication are different things. The right email on a commit does not choose which account `gh pr create` acts as.
+These CLIs each keep one login. If you use a personal account and a work account on GitHub, or a separate account for each client, you have to log out and in by hand, or remember to switch. [Projects](projects.md) already fix your commit identity by folder, but identity and authentication are different things. The right email on a commit does not choose which account `gh pr create` acts as.
 
-A CLI context gives each project its own `gh` or `glab` login, and switches to it when you `cd` into the project.
+A CLI context gives each project its own login for one of these CLIs, and switches to it when you `cd` into the project.
 
 ## How it works
 
 A project that has a CLI context gets three things:
 
-1. **Its own config directory.** `gh` and `glab` store their login in a config directory. workbench-git creates one per Context at `~/.config/git/gh/<context>/` or `~/.config/git/glab/<context>/`, with the Context in lower case. Only you can read it, and the logins inside it are owned by `gh` or `glab`.
-2. **A `.envrc` in the project folder.** [direnv](https://direnv.net) is a tool that runs a folder's `.envrc` when you enter it and undoes its effects when you leave. The generated file sets `GH_CONFIG_DIR` (or `GLAB_CONFIG_DIR`) to the config directory above, so `gh` there reads that login.
-3. **A scoped credential helper.** In the project's profile, workbench-git sets git's `credential.helper` for the forge to `gh auth git-credential` (or `glab auth git-credential`). So `git push` over HTTPS inside the project uses that login too. A bare `helper =` line first clears any helper from your global config, so a keyring helper is not tried before it.
+1. **Its own config directory.** The CLI stores its login in a config directory. workbench-git creates one per Context and CLI at `~/.config/git/<cli>/<context>/`, with the Context in lower case, for example `~/.config/git/gh/acme/`. Only you can read it, and the logins inside it are owned by the CLI.
+2. **A `.envrc` in the project folder.** [direnv](https://direnv.net) is a tool that runs a folder's `.envrc` when you enter it and undoes its effects when you leave. The generated file points the CLI at the config directory above, so the CLI there reads that login. How it does that depends on the CLI. See [Which CLIs, and how each is wired](#which-clis-and-how-each-is-wired).
+3. **A scoped credential helper, where the CLI has one.** In the project's profile, workbench-git sets git's `credential.helper` for the forge to `gh auth git-credential`, `glab auth git-credential` or `gt auth git-credential`. So `git push` over HTTPS inside the project uses that login too. A bare `helper =` line first clears any helper from your global config, so a keyring helper is not tried before it. `fj` has no credential helper, so for `fj` this part is skipped.
+
+### Which CLIs, and how each is wired
+
+| CLI | Forge | Environment the `.envrc` sets | Credential helper |
+|---|---|---|---|
+| `gh` | GitHub | `GH_CONFIG_DIR`, and `GH_HOST` for another host | `gh auth git-credential` |
+| `glab` | GitLab | `GLAB_CONFIG_DIR`, and `GITLAB_HOST` for another host | `glab auth git-credential` |
+| `gt` | Gitea | `GITEA_CLI_CONFIG_DIR`, and `GITEA_CLI_HOST` for another host | `gt auth git-credential` |
+| `fj` | Forgejo, such as Codeberg | `WORKBENCH_GIT_FJ_DATA_HOME`, and a `fj` command that reads it (below) | none |
+
+`fj` has no setting for where its logins are kept. It keeps them in `forgejo-cli/keys.json` under the user data directory, which follows `XDG_DATA_HOME`. Setting `XDG_DATA_HOME` for the whole project would move the data of every other tool too, so workbench-git does not do that. Instead the `.envrc` puts a small `fj` command first on your `PATH`. It runs the real `fj` with `XDG_DATA_HOME` set to the Context's directory, for that one process, and nothing else. A `fj` login for a Context is therefore at `~/.config/git/fj/<context>/forgejo-cli/keys.json`.
+
+The `fj` command is installed with the module and sits at `~/.local/share/workbench/modules/git/files/shims/fj`. Inside a project it stands in for `fj`, and outside a project it is not on your `PATH`. It needs the real `fj`: `wb tools install fj`.
+
+`fj` stores one login per host in a file, so a Context's `keys.json` can hold several hosts. Two Providers under one Context that both use `fj` share that file.
+
+On macOS, `fj` keeps its data under `~/Library/Application Support` and ignores `XDG_DATA_HOME`. The `fj` command is not used there, and every Context shares one `fj` login. Wiring a project with `fj` on macOS says so.
 
 The generated `.envrc` is short:
 
@@ -28,7 +45,7 @@ use git_context gh acme
 source_env_if_exists .envrc.local
 ```
 
-`use git_context` is a direnv function that workbench-git installs in `~/.config/direnv/lib/`. A project on a self-hosted forge adds the host as a last word, which also sets `GH_HOST` or `GITLAB_HOST`.
+`use git_context` is a direnv function that workbench-git installs in `~/.config/direnv/lib/`. A project on a self-hosted forge adds the host as a last word, which also sets the host variable in the table above.
 
 Put your own additions in `.envrc.local` in the same folder. workbench-git never changes it, and the generated `.envrc` loads it when it exists. direnv only asks you to trust the top `.envrc`. Once that file is allowed, whatever `.envrc.local` contains runs too, so treat it like any script you run.
 
@@ -36,20 +53,20 @@ The config directory is per Context and per CLI, not per Provider. Two Providers
 
 direnv does the switching, so it must be installed and hooked into your shell. If nothing else has hooked it, workbench-git hooks it for you when you have a CLI context. [direnv](https://github.com/GingerGraham/workbench-shell/blob/main/docs/direnv.md) in workbench-shell covers installing it and its settings.
 
-workbench-git runs `direnv allow` on each `.envrc` it writes, or finds already correct. The context is therefore active the first time you `cd` in. Before it does, it checks what goes into the file: the Context in lower case may use only `a-z 0-9 . _ -`, the CLI must be `gh` or `glab`, and a host must be a hostname with an optional `:port`.
+workbench-git runs `direnv allow` on each `.envrc` it writes, or finds already correct. The context is therefore active the first time you `cd` in. Before it does, it checks what goes into the file: the Context in lower case may use only `a-z 0-9 . _ -`, the CLI must be `gh`, `glab`, `gt` or `fj`, and a host must be a hostname with an optional `:port`.
 
-It is wiring only. You still run `gh auth login` or `glab auth login` yourself.
+It is wiring only. You still log in yourself, with `gh auth login`, `glab auth login`, `gt auth login` or `fj auth login`.
 
 ## Walkthrough
 
-You need `gh` (or `glab`), `yq` and `direnv`. They install with `wb tools install gh`, `wb tools install yq` and `wb tools install direnv`. The direnv installer comes from workbench-shell.
+You need the CLI you want (`gh`, `glab`, `gt` or `fj`), `yq` and `direnv`. They install with `wb tools install gh` (or `glab`, `gt`, `fj`), `wb tools install yq` and `wb tools install direnv`. The direnv installer comes from workbench-shell.
 
 Add a project and say yes when asked about `gh`:
 
 ```sh
 git-add-project Acme GitHub you@acme.example
 # Configure the gh CLI for Acme/GitHub? [Y/n]: y
-# Non-default host for gh (Enter to skip):
+# Host for gh (Enter for github.com):
 ```
 
 Or wire a project that already exists:
@@ -65,7 +82,19 @@ cd ~/Projects/Acme/GitHub
 gh auth login
 ```
 
-Check it:
+The same steps work for the other CLIs. For a Forgejo project on Codeberg:
+
+```sh
+git-add-project Test Codeberg you@example.org
+# Configure the fj CLI for Test/Codeberg? [Y/n]: y
+cd ~/Projects/Test/Codeberg
+fj --host codeberg.org auth login
+fj auth list
+```
+
+For `gt`, log in with `gt auth login --host https://gitea.com`. `gt` keeps its token in the system keyring. Where there is none, such as a headless machine or WSL without a keyring service, add `--credential-store file` to `gt auth login` to keep it in the Context's directory instead.
+
+Check it (with `gh`):
 
 ```sh
 gh auth status                  # shows the Acme account
@@ -79,37 +108,38 @@ git-sync-projects --status      # shows config, envrc and auth state for each pr
 ### git-add-project-cli
 
 ```sh
-git-add-project-cli <context> <provider> [--cli gh|glab] [--host <hostname>] [--adopt <path>]
+git-add-project-cli <context> <provider> [--cli gh|glab|gt|fj] [--host <hostname>] [--adopt <path>]
 ```
 
 Adds CLI wiring to a project that already exists. It writes the config directory, the credential helper, and the `.envrc`, and runs `direnv allow` on it.
 
-- `--cli` picks `gh` or `glab`. Without it, GitHub means `gh` and GitLab means `glab`, and the command asks you to confirm. For any other Provider, such as `AzureDevOps`, it asks which, and you can answer `none`.
-- `--host` is a non-default host, such as a self-hosted GitHub Enterprise or GitLab. In a terminal the command asks if you leave it out.
-- `--adopt <path>` copies an existing `gh` or `glab` config directory into the new one, so you don't have to log in again.
+- `--cli` picks the CLI. Without it, GitHub means `gh`, GitLab means `glab`, Gitea means `gt` and Forgejo or Codeberg means `fj`, and the command asks you to confirm. For any other Provider, such as `AzureDevOps`, it asks which, and you can answer `none`.
+- `--host` is a non-default host, such as a self-hosted GitHub Enterprise or GitLab. In a terminal the command asks if you leave it out, and shows the CLI's usual host as the default: `gitea.com` for `gt`, `codeberg.org` for `fj`.
+- `--adopt <path>` copies an existing config directory of that CLI into the new one, so you don't have to log in again.
 
-If the project already has a CLI, nothing changes and the command tells you to use `git-update-project --cli`. Until `gh` or `glab` is installed, the credential helper is not written, because git would be left with no helper at all. Install the CLI, then run `git-sync-projects`.
+If the project already has a CLI, nothing changes and the command tells you to use `git-update-project --cli`. Until the CLI is installed, the credential helper is not written, because git would be left with no helper at all. Install the CLI, then run `git-sync-projects`.
 
 ```sh
+git-add-project-cli Test Codeberg --cli fj
 git-add-project-cli Acme GitHub --cli gh --host github.acme.example
 git-add-project-cli Personal GitHub --adopt ~/.config/gh
 ```
 
 ### Adopting an existing login
 
-`--adopt <path>` copies the `hosts.yml` and `config.yml` in that folder. It never moves or deletes the source, and it never overwrites a config directory that already has something in it.
+`--adopt <path>` copies everything in that folder, normally the CLI's config directory with its `hosts.yml` and `config.yml`. For `fj`, give the `forgejo-cli` folder from your user data directory. It never moves or deletes the source, and it never overwrites a config directory that already has something in it.
 
-Without `--adopt`, in a terminal, and only when the new config directory is still empty, workbench-git looks for an existing login to offer. For `gh` it tries `~/.config/gh-<context>` and then `~/.config/gh`. For `glab` it tries `~/.config/glab-<context>` and then `~/.config/glab-cli`. It asks before copying anything. `git-sync-projects --status` mentions a candidate it finds.
+Without `--adopt`, in a terminal, and only when the new config directory is still empty, workbench-git looks for an existing login to offer. For `gh` it tries `~/.config/gh-<context>` and then `~/.config/gh`. For `glab` it tries `~/.config/glab-<context>` and then `~/.config/glab-cli`. For `gt` it tries `~/.config/gitea-cli-<context>` and then `~/.config/gitea-cli`. For `fj` it offers the `forgejo-cli` folder in your user data directory, which is `~/.local/share/forgejo-cli` unless `XDG_DATA_HOME` says otherwise. Adopting that one copies every host in the file. It asks before copying anything. `git-sync-projects --status` mentions a candidate it finds.
 
 ### git-update-project
 
 ```sh
-git-update-project <context> <provider> --cli <gh|glab|none> [--cli-host <hostname>]
+git-update-project <context> <provider> --cli <gh|glab|gt|fj|none> [--cli-host <hostname>]
 ```
 
 Changes a project's CLI wiring. The other options of this command are on the [Projects](projects.md) page.
 
-- `--cli gh` or `--cli glab` wires the project. If it was wired to the other CLI, the old credential helper is removed. The old config directory is left in place, and the command says so, because it holds credentials.
+- `--cli gh`, `--cli glab`, `--cli gt` or `--cli fj` wires the project. If it was wired to another CLI, the old credential helper is removed. The old config directory is left in place, and the command says so, because it holds credentials.
 - `--cli none` removes the wiring, as `git-remove-project-cli` does, but it does not offer to delete the config directory.
 - `--cli-host <hostname>` sets a non-default host. It needs a CLI to be set already.
 
@@ -150,8 +180,10 @@ GITHUB_PERSONAL_ACCESS_TOKEN="$(gh auth token)" <tool>
 
 ## Limitations
 
-- **Tools that don't inherit direnv's environment.** The credential helper runs `gh` or `glab`, which read `GH_CONFIG_DIR` or `GLAB_CONFIG_DIR` from the environment. A git operation started by a process that did not inherit direnv's environment, such as some IDE integrations and background daemons, falls back to your default login.
+- **Tools that don't inherit direnv's environment.** The credential helper runs the CLI, which reads its config directory from the environment. A git operation started by a process that did not inherit direnv's environment, such as some IDE integrations and background daemons, falls back to your default login.
 - **`XDG_CONFIG_HOME`.** direnv reads its library from `$XDG_CONFIG_HOME/direnv/lib`, and workbench-git installs its file under `~/.config/direnv/lib`. If you set `XDG_CONFIG_HOME` to somewhere else, wiring a project warns you and prints the `ln -s` command that makes the file visible.
+- **`fj` and git over HTTPS.** `fj` has no credential helper, so `git push` over HTTPS in an `fj` project uses whatever helper git already has, or asks for a password. Use SSH, or a token in your usual helper.
+- **A different `gt` or `fj`.** Other tools use these names too: Graphite's CLI is also `gt`. `wb tools install gt` and `wb tools install fj` stop, and say so, when they find a different one on your `PATH`, and the commands here do not treat it as Gitea's or Forgejo's.
 - **Publishing GPG keys.** `gpg-push-github` and `gpg-push-gitlab` use whichever `gh` or `glab` login is active where you run them. They don't choose a project's login for you. Run them outside any project folder to use your default login, or inside one to use that project's.
 - **HTTPS only.** The credential helper applies to HTTPS remotes. For SSH remotes, see [the per-project SSH key](projects.md#the-per-project-ssh-key).
 
@@ -159,10 +191,11 @@ GITHUB_PERSONAL_ACCESS_TOKEN="$(gh auth token)" <tool>
 
 | Path | Who owns it | Notes |
 |---|---|---|
-| `~/.config/git/<gh or glab>/<context>/` | `gh` and `glab` own the contents | workbench-git creates the folder, mode 700. Only `git-remove-project-cli` offers to delete it. |
+| `~/.config/git/<cli>/<context>/` | The CLI owns the contents | workbench-git creates the folder, mode 700. Only `git-remove-project-cli` offers to delete it. |
 | `<projects base>/<context>/<provider>/.envrc` | workbench-git | Generated for each project with a CLI. Rewritten on every sync. |
 | `<projects base>/<context>/<provider>/.envrc.local` | You | Never touched. |
 | the `credential` lines in the project's profile | workbench-git | Written and removed with the wiring. |
+| `~/.local/share/workbench/modules/git/files/shims/fj` | workbench-git | The `fj` command described above. Replaced on every update, and removed with the module. |
 | `~/.config/direnv/lib/workbench-git-context.sh` | workbench-git | Replaced on every update. Has no content of yours. |
 | `~/.local/state/workbench/git-cli-contexts` (under `$XDG_STATE_HOME` if you set it) | workbench-git | An empty marker. It exists while any project has a CLI, and it is what tells your shell to check direnv at start-up. |
 

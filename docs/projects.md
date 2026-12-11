@@ -82,7 +82,7 @@ git-add-project Personal GitHub you@example.com
 git-add-project Acme AzureDevOps you@acme.example
 ```
 
-Each command creates the folder, writes the profile, records the project in `projects.yml` and rebuilds `project-includes`. In a terminal, `git-add-project` then offers to set up `gh` or `glab` for the project. [CLI contexts](cli-contexts.md) covers that. Answer `n` for now.
+Each command creates the folder, writes the profile, records the project in `projects.yml` and rebuilds `project-includes`. In a terminal, `git-add-project` then offers to set up a forge CLI (`gh`, `glab`, `gt` or `fj`) for the project. [CLI contexts](cli-contexts.md) covers that. Answer `n` for now.
 
 Check that both exist:
 
@@ -142,7 +142,7 @@ Adds a project. It creates `<projects base>/<context>/<provider>/`, the profile,
 - `signing-key` is a GPG key ID or fingerprint. [Commit signing](signing.md) explains what happens to it.
 - `name` sets `user.name` for the project. Leave it out to keep your global name. To give a name without a key, pass an empty key: `git-add-project Acme GitHub you@acme.example "" "Your Name"`.
 - `--ssh-key <path>` makes git use one SSH key in this project. See [The per-project SSH key](#the-per-project-ssh-key).
-- `--no-cli` skips the question about `gh` or `glab`. The question is only asked when you run the command in a terminal, so scripts never see it.
+- `--no-cli` skips the question about the forge CLI. The question is only asked when you run the command in a terminal, so scripts never see it.
 
 If the project already exists, nothing changes and the command tells you to use `git-update-project`. If its profile file already exists, the profile is kept as it is and the command warns you, so use `git-update-project` to change a project that is already set up.
 
@@ -156,7 +156,7 @@ git-add-project Acme GitHub you@acme.example --ssh-key "~/.ssh/id_ed25519_acme"
 
 ```sh
 git-update-project <context> <provider> [--email <e>] [--signing-key <k>] [--name <n>]
-                   [--ssh-key <path|none>] [--cli <gh|glab|none>] [--cli-host <hostname>]
+                   [--ssh-key <path|none>] [--cli <gh|glab|gt|fj|none>] [--cli-host <hostname>]
 ```
 
 Changes one or more fields of an existing project. It updates the profile and `projects.yml` together. If the profile file has gone missing, it is recreated from `projects.yml` first.
@@ -267,7 +267,7 @@ The path is written to the profile as:
 - The path must be absolute or start with `~/`, and the file must be readable when you set it. Quote a leading `~/`, as above, so your shell does not expand it first. The path is stored as you typed it.
 - A path containing a quote, backtick, `$`, backslash or control character is refused, because git runs the command through a shell.
 - A `.pub` file is accepted with a warning. ssh can use a public key file only to pick a key that is already loaded in an SSH agent.
-- It applies to `git` only. A plain `ssh` command in the same folder is not affected, and neither is the `gh` or `glab` login.
+- It applies to `git` only. A plain `ssh` command in the same folder is not affected, and neither is the `gh`, `glab`, `gt` or `fj` login.
 - `git-list-projects` shows the key in its `SSH KEY` column. `git-sync-projects --status` marks a key file that has gone missing, and `git-sync-projects` writes the key into a profile it has to recreate.
 
 workbench does not create SSH keys. Use `ssh-keygen -t ed25519`, or `-t ed25519-sk` for a FIDO2 security key, and add the public half to the provider yourself. [Setting up a new employer or client](new-identity.md) shows the order.
@@ -289,7 +289,7 @@ To stop using one project, run `git-remove-project`. To stop using workbench-git
 ## Related
 
 - [Commit signing](signing.md): the signing key a project can carry.
-- [CLI contexts](cli-contexts.md): `gh` and `glab` logins that follow the folder.
+- [CLI contexts](cli-contexts.md): `gh`, `glab`, `gt` and `fj` logins that follow the folder.
 - [Setting up a new employer or client](new-identity.md): a new project from start to finish, across modules.
 - [Reference](reference.md): every function, alias and file.
 - workbench-gpg, [Creating a key](https://github.com/GingerGraham/workbench-gpg/blob/main/docs/new-key.md): a dedicated signing key for a Context, or one key with an extra email address.

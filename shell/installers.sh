@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # shell/installers.sh — workbench-git
-# install-gh, install-glab, install-yq, install-lazygit, install-hunk and their
-# per-distro helpers (lazygit and hunk: workbench-core D139).
+# install-gh, install-glab, install-gt, install-fj, install-yq, install-lazygit,
+# install-hunk and their per-distro helpers (lazygit and hunk: workbench-core
+# D139; gt and fj: workbench-core D153).
 # Ported from workbench-precursor's lazy/installers-dev.sh (the gh/glab/yq
 # slice — that file split five ways across Wave C modules, per the module
 # map's own §7 call-out). _download_file_robust, _node_version_at_least and
@@ -445,6 +446,394 @@ install-glab() {
 
 installed-glab() {
     command -v glab &>/dev/null
+}
+
+# ── Gitea / Forgejo release helpers (workbench-core D153) ─────────────────────
+# Gitea and Forgejo both serve GET /api/v1/repos/{owner}/{repo}/releases/latest
+# with an "assets" list of {name, browser_download_url}. Parsed with
+# grep/sed like _glab-latest-tag (no jq dependency).
+
+# _git_forge_latest_json <api-repo-url>
+_git_forge_latest_json() {
+    local json
+    json="$(curl -fsS "$1/releases/latest")" || return 1
+    [[ -n "${json}" ]] || return 1
+    printf '%s' "${json}"
+}
+
+# _git_forge_tag <json>
+_git_forge_tag() {
+    printf '%s' "$1" \
+        | grep -o '"tag_name": *"[^"]*"' \
+        | head -1 \
+        | sed -E 's/.*"tag_name": *"([^"]+)".*/\1/'
+}
+
+# _git_forge_asset_url <json> <name-ERE> — the first asset whose file name
+# matches the ERE (callers anchor it).
+_git_forge_asset_url() {
+    local json="$1" regex="$2" url
+    printf '%s' "${json}" \
+        | grep -o '"browser_download_url": *"[^"]*"' \
+        | sed -E 's/.*"browser_download_url": *"([^"]+)".*/\1/' \
+        | while IFS= read -r url; do
+              if printf '%s\n' "${url##*/}" | grep -Eq "${regex}"; then
+                  echo "${url}"
+                  break
+              fi
+          done
+}
+
+# _git_forge_fetch <json> <asset-ERE> <sums-ERE> <dir>
+# Downloads the matching asset into <dir>, checked against the release's
+# own checksums asset, and sets _GIT_FORGE_FILE to its path. With no
+# matching asset or no checksums asset, downloads nothing and fails.
+_git_forge_fetch() {
+    local json="$1" asset_re="$2" sums_re="$3" dir="$4" url sums
+    _GIT_FORGE_FILE=""
+    url="$(_git_forge_asset_url "${json}" "${asset_re}")"
+    if [[ -z "${url}" ]]; then
+        log_error "No release asset matches ${asset_re}; upstream naming may have changed"
+        return 1
+    fi
+    sums="$(_git_forge_asset_url "${json}" "${sums_re}")"
+    if [[ -z "${sums}" ]]; then
+        log_error "The release publishes no checksums file; not installing an unverified download"
+        return 1
+    fi
+    log_info "Downloading ${url##*/}..."
+    _wb_fetch_verified "${url}" "${dir}/${url##*/}" "sums:${sums}" || return 1
+    _GIT_FORGE_FILE="${dir}/${url##*/}"
+}
+
+# _git_forge_fetch_unverified <json> <asset-ERE> <dir>
+# For a release that publishes no checksums (forgejo-cli): downloads the
+# matching asset into <dir> over HTTPS only, and sets _GIT_FORGE_FILE. The
+# caller has already asked the user (_fj-confirm-unverified).
+_git_forge_fetch_unverified() {
+    local json="$1" asset_re="$2" dir="$3" url
+    _GIT_FORGE_FILE=""
+    url="$(_git_forge_asset_url "${json}" "${asset_re}")"
+    if [[ -z "${url}" ]]; then
+        log_error "No release asset matches ${asset_re}; upstream naming may have changed"
+        return 1
+    fi
+    log_info "Downloading ${url##*/} (no checksum to verify it against)..."
+    _download_file_robust "${url}" "${dir}/${url##*/}" || return 1
+    _GIT_FORGE_FILE="${dir}/${url##*/}"
+}
+
+# _git_forge_place_binary <file> <binary> — install <binary> from <file> (an
+# archive or the bare binary) into ~/.local/bin.
+_git_forge_place_binary() {
+    local file="$1" binary="$2" tmp_dir bin
+    tmp_dir="$(dirname "${file}")"
+    case "${file}" in
+        *.tar.gz|*.tgz) tar -xzf "${file}" -C "${tmp_dir}" || { log_error "Archive did not extract: ${file##*/}"; return 1; } ;;
+        *.tar.xz)       tar -xJf "${file}" -C "${tmp_dir}" || { log_error "Archive did not extract: ${file##*/}"; return 1; } ;;
+        *.zip)          unzip -q -o "${file}" -d "${tmp_dir}" || { log_error "Archive did not extract: ${file##*/}"; return 1; } ;;
+        *)              chmod +x "${file}"; command mv "${file}" "${tmp_dir}/${binary}" ;;
+    esac
+    bin="$(command find "${tmp_dir}" -type f -name "${binary}" -perm -u+x | head -1)"
+    [[ -n "${bin}" ]] || { log_error "${binary} binary not found in ${file##*/}"; return 1; }
+    mkdir -p "${HOME}/.local/bin"
+    install -m 755 "${bin}" "${HOME}/.local/bin/${binary}"
+    log_info "${binary} installed to ~/.local/bin/${binary}"
+    [[ ":${PATH}:" != *":${HOME}/.local/bin:"* ]] \
+        && log_warn "${HOME}/.local/bin is not on PATH. Add it in ~/.config/workbench/local/settings.sh"
+    return 0
+}
+
+# _git_forge_version_output <command...> — what the command prints on stdout.
+# Callers check `command -v` first.
+_git_forge_version_output() { "$@" 2>/dev/null; }
+
+# _git_forge_version_matches <probe> <version-command...> — 0 when the
+# command's output contains <probe>, case-insensitively.
+_git_forge_version_matches() {
+    local probe="$1" out
+    shift
+    out="$(_git_forge_version_output "$@")"
+    printf '%s\n' "${out}" | grep -qi "${probe}"
+}
+
+# _git_foreign_same_name <binary> <probe> <version-command...> — 0 when a
+# <binary> is on PATH that printed a version and it doesn't contain <probe>:
+# a different tool that the install would clash with. A <binary> that prints
+# nothing (workbench's own fj shim, with no real fj behind it) is not
+# foreign: there is nothing to say it is another tool.
+_git_foreign_same_name() {
+    local binary="$1" probe="$2" out
+    shift 2
+    command -v "${binary}" &>/dev/null || return 1
+    out="$(_git_forge_version_output "$@")"
+    [[ -n "${out}" ]] || return 1
+    ! printf '%s\n' "${out}" | grep -qi "${probe}"
+}
+
+# ── Gitea CLI (gt) ────────────────────────────────────────────────────────────
+# Fedora/RHEL and openSUSE: the .rpm from the release; Debian/Ubuntu: the
+# .deb; Arch: the official package; macOS: Homebrew. Anything else, or if
+# those fail: Homebrew if present, then the release binary into
+# ~/.local/bin/gt. Every download is checked against the release's
+# checksums.txt. No install script (upstream's checks a checksum too, but
+# curl-pipe is a last resort here and not needed).
+#
+# Release assets, as of v2.1.0 (workbench-core D153): gitea-cli-<ver>-1.<rpm
+# arch>.rpm, gitea-cli_<ver>_<deb arch>.deb, gitea-cli-<ver>-linux-<arch>
+# (a bare binary, not an archive) and checksums.txt. The .rpm carries no
+# signature, so dnf's local-package check has nothing to verify and the
+# SHA-256 above is the integrity check, as for glab's .rpm.
+
+_GT_API="https://gitea.com/api/v1/repos/gitea/cli"
+_GT_BREW="gitea-cli"
+_GT_ARCH_PKG="gitea-cli"
+_GT_SUMS_RE='^checksums\.txt$'
+
+# _gt_arch <rpm|deb|bin> — the architecture word that kind of asset uses.
+_gt_arch() {
+    case "${WORKBENCH_ARCH}:$1" in
+        x86_64:rpm)                 echo "x86_64" ;;
+        aarch64:rpm|arm64:rpm)      echo "aarch64" ;;
+        x86_64:deb|x86_64:bin)      echo "amd64" ;;
+        aarch64:deb|arm64:deb|aarch64:bin|arm64:bin) echo "arm64" ;;
+        *) log_error "Unsupported architecture: ${WORKBENCH_ARCH}"; return 1 ;;
+    esac
+}
+
+# _gt_asset_re <rpm|deb|bin> <arch> — the file name pattern for that asset.
+_gt_asset_re() {
+    case "$1" in
+        deb) echo "^gitea-cli_[0-9][0-9.]*_${2}\\.deb$" ;;
+        rpm) echo "^gitea-cli-[0-9][0-9.]*-[0-9]+\\.${2}\\.rpm$" ;;
+        bin) echo "^gitea-cli-[0-9][0-9.]*-linux-${2}$" ;;
+    esac
+}
+
+# gt's --version output names Gitea (in the release URL line); Graphite's gt
+# does not. Keep this in step with _git_cli_identity_ok in shell/git.sh.
+_gt_is_gitea() { command -v gt &>/dev/null && _git_forge_version_matches gitea gt --version; }
+
+_gt-install-package() {
+    local kind="$1" elevation_cmd json arch tmp_dir rc
+    elevation_cmd="$(get-elevation-command)" || return 1
+    json="$(_git_forge_latest_json "${_GT_API}")" || { log_error "Could not query the latest gt release"; return 1; }
+    arch="$(_gt_arch "${kind}")" || return 1
+    tmp_dir="$(mktemp -d)"
+    _git_forge_fetch "${json}" "$(_gt_asset_re "${kind}" "${arch}")" "${_GT_SUMS_RE}" "${tmp_dir}" \
+        || { rm -rf "${tmp_dir}"; return 1; }
+    case "${kind}" in
+        deb) ${elevation_cmd} apt-get install -y "${_GIT_FORGE_FILE}" ;;
+        rpm)
+            case "${PACKAGE_MANAGER:-}" in
+                zypper) ${elevation_cmd} zypper install -y --allow-unsigned-rpm "${_GIT_FORGE_FILE}" ;;
+                yum)    ${elevation_cmd} yum install -y "${_GIT_FORGE_FILE}" ;;
+                *)      ${elevation_cmd} dnf install -y "${_GIT_FORGE_FILE}" ;;
+            esac
+            ;;
+    esac
+    rc=$?
+    rm -rf "${tmp_dir}"
+    return "${rc}"
+}
+
+_gt-install-binary() {
+    local json arch tmp_dir rc
+    json="$(_git_forge_latest_json "${_GT_API}")" || { log_error "Could not query the latest gt release"; return 1; }
+    arch="$(_gt_arch bin)" || return 1
+    tmp_dir="$(mktemp -d)"
+    _git_forge_fetch "${json}" "$(_gt_asset_re bin "${arch}")" "${_GT_SUMS_RE}" "${tmp_dir}" \
+        && _git_forge_place_binary "${_GIT_FORGE_FILE}" gt
+    rc=$?
+    rm -rf "${tmp_dir}"
+    return "${rc}"
+}
+
+install-gt() {
+    log_info "Installing or updating the Gitea CLI (gt)..."
+    command -v curl &>/dev/null || { log_error "curl is required"; return 1; }
+    if _git_foreign_same_name gt gitea gt --version; then
+        log_error "$(command -v gt) is a different gt (Graphite's CLI uses this name too). Gitea's gt would clash with it, so nothing was installed."
+        return 1
+    fi
+    [[ -z "${PACKAGE_MANAGER:-}" ]] && { detect-package-manager || return 1; }
+
+    local ok=1
+    case "${WORKBENCH_OS}" in
+        Mac)
+            _git_brew_install_or_upgrade "${_GT_BREW}" || return 1
+            ok=0
+            ;;
+        Linux)
+            case "${WORKBENCH_DISTRO}" in
+                rhel|suse) _gt-install-package rpm && ok=0 ;;
+                debian)    _gt-install-package deb && ok=0 ;;
+                arch)
+                    local elevation_cmd; elevation_cmd="$(get-elevation-command)" || return 1
+                    ${elevation_cmd} pacman -S --noconfirm "${_GT_ARCH_PKG}" && ok=0
+                    ;;
+            esac
+            if [[ "${ok}" -ne 0 ]]; then
+                log_info "No working native package path for gt — trying brew, then the release binary..."
+                if command -v brew &>/dev/null && _git_brew_install_or_upgrade "${_GT_BREW}"; then
+                    ok=0
+                else
+                    _gt-install-binary && ok=0
+                fi
+            fi
+            ;;
+        *)
+            log_error "Unsupported OS for gt install"; return 1
+            ;;
+    esac
+    [[ "${ok}" -eq 0 ]] || return 1
+
+    if _gt_is_gitea; then
+        log_info "Gitea CLI installed: $(gt --version 2>/dev/null | head -1)"
+        echo ""
+        echo "  For a project's own login, wire it first (git-add-project-cli <context> <provider> --cli gt),"
+        echo "  then log in from inside the project folder."
+    else
+        log_warn "gt not found in PATH after install. Restart your shell or check ~/.local/bin."
+    fi
+}
+
+installed-gt() {
+    _gt_is_gitea
+}
+
+# ── Forgejo CLI (fj) ──────────────────────────────────────────────────────────
+# macOS: Homebrew. Debian/Ubuntu and Arch: the distribution package when the
+# enabled repositories have one. Everywhere else (Fedora included), or when
+# there's no package: Homebrew if present, then the release binary into
+# ~/.local/bin/fj. The unofficial Fedora COPR is not used (no third-party
+# repositories, as for lazygit). Release binaries are x86_64/aarch64 GNU and
+# need glibc >= 2.38.
+#
+# forgejo-cli publishes no checksums for any release (v0.1.1 to v0.7.0
+# checked, workbench-core D153), so the release binary can't be verified the
+# way every other download here is. It is only fetched after the user has
+# been told so and agreed, over HTTPS from codeberg.org, and never without a
+# terminal to ask on. Packages are checked by the package manager.
+
+_FJ_API="https://codeberg.org/api/v1/repos/forgejo-contrib/forgejo-cli"
+_FJ_PKG="forgejo-cli"
+
+# _fj_asset_re <arch> — forgejo-cli-<arch>-linux.tar.gz (v0.5.0 and later)
+_fj_asset_re() {
+    case "$1" in
+        x86_64)        echo "^forgejo-cli-x86_64-linux\\.tar\\.gz$" ;;
+        aarch64|arm64) echo "^forgejo-cli-aarch64-linux\\.tar\\.gz$" ;;
+        *) return 1 ;;
+    esac
+}
+
+# fj has no --version flag; `fj version --verbose` prints a user agent line,
+# "forgejo-cli/<version> (...)". Keep this in step with _git_cli_identity_ok
+# in shell/git.sh.
+_fj_is_forgejo_cli() { command -v fj &>/dev/null && _git_forge_version_matches forgejo-cli fj version --verbose; }
+
+# _fj_glibc_ok — 0 when glibc is 2.38 or newer.
+_fj_glibc_ok() {
+    local v major minor
+    v="$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}')"
+    [[ -n "${v}" ]] || return 1
+    major="${v%%.*}"; minor="${v#*.}"; minor="${minor%%.*}"
+    [[ "${major}" -gt 2 ]] || { [[ "${major}" -eq 2 && "${minor}" -ge 38 ]]; }
+}
+
+# _git_have_terminal — 0 when there is a terminal to ask on.
+_git_have_terminal() { [[ -t 0 ]]; }
+
+# _fj-confirm-unverified <tag> — says the release binary can't be verified
+# and asks. Anything but y/yes, or no terminal to ask on, is a no.
+_fj-confirm-unverified() {
+    local ans=""
+    log_warn "forgejo-cli publishes no checksums for its releases, so ${1} can't be checked against one."
+    log_warn "It would come over HTTPS from codeberg.org, and nothing more is verified."
+    if ! _git_have_terminal; then
+        log_error "Not installing an unverified download without a terminal to ask on. Use Homebrew (brew install ${_FJ_PKG}) or your distribution's package, or run this in a terminal."
+        return 1
+    fi
+    _read_prompt "Install the unverified ${1} release binary anyway? [y/N]: " ans
+    case "$(_str_lower "${ans}")" in
+        y|yes) return 0 ;;
+        *)     log_info "Not installed."; return 1 ;;
+    esac
+}
+
+_fj-install-binary() {
+    local json tag re tmp_dir rc
+    if ! _fj_glibc_ok; then
+        log_error "fj's release binaries need glibc 2.38 or newer. Use Homebrew (brew install ${_FJ_PKG}) or your distribution's package."
+        return 1
+    fi
+    re="$(_fj_asset_re "${WORKBENCH_ARCH}")" || { log_error "No fj release binary for ${WORKBENCH_ARCH}"; return 1; }
+    json="$(_git_forge_latest_json "${_FJ_API}")" || { log_error "Could not query the latest fj release"; return 1; }
+    tag="$(_git_forge_tag "${json}")"
+    _fj-confirm-unverified "fj ${tag}" || return 1
+    tmp_dir="$(mktemp -d)"
+    _git_forge_fetch_unverified "${json}" "${re}" "${tmp_dir}" \
+        && _git_forge_place_binary "${_GIT_FORGE_FILE}" fj
+    rc=$?
+    rm -rf "${tmp_dir}"
+    return "${rc}"
+}
+
+install-fj() {
+    log_info "Installing or updating the Forgejo CLI (fj)..."
+    command -v curl &>/dev/null || { log_error "curl is required"; return 1; }
+    if _git_foreign_same_name fj forgejo-cli fj version --verbose; then
+        log_error "$(command -v fj) is a different fj (several tools use this name). forgejo-cli's fj would clash with it, so nothing was installed."
+        return 1
+    fi
+    [[ -z "${PACKAGE_MANAGER:-}" ]] && { detect-package-manager || return 1; }
+
+    local ok=1 elevation_cmd policy
+    case "${WORKBENCH_OS}" in
+        Mac)
+            _git_brew_install_or_upgrade "${_FJ_PKG}" || return 1
+            ok=0
+            ;;
+        Linux)
+            case "${WORKBENCH_DISTRO}" in
+                debian)
+                    policy="$(apt-cache policy "${_FJ_PKG}" 2>/dev/null)"
+                    if printf '%s\n' "${policy}" | grep -q 'Candidate: [0-9]'; then
+                        elevation_cmd="$(get-elevation-command)" || return 1
+                        ${elevation_cmd} apt-get install -y "${_FJ_PKG}" && ok=0
+                    fi
+                    ;;
+                arch)
+                    if pacman -Si "${_FJ_PKG}" &>/dev/null; then
+                        elevation_cmd="$(get-elevation-command)" || return 1
+                        ${elevation_cmd} pacman -S --noconfirm "${_FJ_PKG}" && ok=0
+                    fi
+                    ;;
+            esac
+            if [[ "${ok}" -ne 0 ]]; then
+                if command -v brew &>/dev/null && _git_brew_install_or_upgrade "${_FJ_PKG}"; then
+                    ok=0
+                else
+                    _fj-install-binary && ok=0
+                fi
+            fi
+            ;;
+        *)
+            log_error "Unsupported OS for fj install"; return 1
+            ;;
+    esac
+    [[ "${ok}" -eq 0 ]] || return 1
+
+    if _fj_is_forgejo_cli; then
+        log_info "Forgejo CLI installed: $(fj version 2>/dev/null | head -1)"
+    else
+        log_warn "fj not found in PATH after install. Restart your shell or check ~/.local/bin."
+    fi
+}
+
+installed-fj() {
+    _fj_is_forgejo_cli
 }
 
 # ── yq (mikefarah/yq v4) install ──────────────────────────────────────────────
