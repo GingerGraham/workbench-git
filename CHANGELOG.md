@@ -4,6 +4,17 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`git-sync-projects` no longer prints `name=value` lines under zsh.**
+  With two or more projects, `git-sync-projects --status` printed about 16
+  of them per project after the first, and a normal sync about 11.
+  `git-update-project` printed `prev_cli=...` and `prev_host=...` when
+  `--cli` and `--cli-host` were passed together. zsh prints `name=value`
+  when a variable that is already local is declared again without a value,
+  and these functions declared theirs inside a loop. Bash was not affected.
+  See `workbench-core`'s `docs/decisions-log.md` D157.
+
 ## [1.3.1] - 2026-12-15
 
 ### Added
