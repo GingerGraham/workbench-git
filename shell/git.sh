@@ -1741,6 +1741,10 @@ git-update-project() {
     fi
 
     local updated=false
+    # Declared once, here, not in the case arms below: zsh prints
+    # "name=value" when an already-local name is re-declared without a
+    # value, which happens when two options share a variable (D157).
+    local resolved_key prev_cli prev_host prev_cli_dir cur_host cur_cli
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -1752,7 +1756,6 @@ git-update-project() {
                 updated=true; shift 2 ;;
             --signing-key)
                 [[ -z "${2:-}" ]] && { log_error "--signing-key requires a value"; return 1; }
-                local resolved_key
                 resolved_key="$(_git_resolve_signing_key "${2}")" || return 1
                 git config --file "${profile_path}" user.signingkey "${resolved_key}"
                 if _git_signing_ready; then
@@ -1788,17 +1791,16 @@ git-update-project() {
             --cli)
                 [[ -z "${2:-}" ]] && { log_error "--cli requires a value ($(_git_cli_choices '|')|none)"; return 1; }
                 if _git_cli_known "${2}"; then
-                    local prev_cli prev_host
                     prev_cli="$(_git_manifest_field "${context}" "${provider}" cli)"
                     prev_host="$(_git_manifest_field "${context}" "${provider}" cli_host)"
                     if [[ -n "${prev_cli}" && "${prev_cli}" != "${2}" ]]; then
                         _git_remove_credential_helper "${profile_path}" "${prev_cli}" "${prev_host}"
-                        local prev_cli_dir; prev_cli_dir="$(_git_cli_config_dir "${prev_cli}" "${context}")"
+                        prev_cli_dir="$(_git_cli_config_dir "${prev_cli}" "${context}")"
                         log_warn "Previous ${prev_cli} config dir left in place (holds credentials, not auto-removed): ${prev_cli_dir}"
                     fi
 
                     _git_manifest_update_field "${context}" "${provider}" cli "${2}"
-                    local cur_host; cur_host="$(_git_manifest_field "${context}" "${provider}" cli_host)"
+                    cur_host="$(_git_manifest_field "${context}" "${provider}" cli_host)"
                     _git_wire_project_cli "${context}" "${provider}" "${2}" "${cur_host}"
                     _git_regenerate_envrc
                     log_info "Updated cli → ${2}"
@@ -1810,7 +1812,6 @@ git-update-project() {
                 updated=true; shift 2 ;;
             --cli-host)
                 [[ -z "${2:-}" ]] && { log_error "--cli-host requires a value"; return 1; }
-                local prev_cli prev_host
                 prev_cli="$(_git_manifest_field "${context}" "${provider}" cli)"
                 prev_host="$(_git_manifest_field "${context}" "${provider}" cli_host)"
                 if [[ -n "${prev_cli}" && "${prev_host}" != "${2}" ]]; then
@@ -1818,7 +1819,7 @@ git-update-project() {
                 fi
 
                 _git_manifest_update_field "${context}" "${provider}" cli_host "${2}"
-                local cur_cli; cur_cli="$(_git_manifest_field "${context}" "${provider}" cli)"
+                cur_cli="$(_git_manifest_field "${context}" "${provider}" cli)"
                 if [[ -n "${cur_cli}" ]]; then
                     _git_wire_project_cli "${context}" "${provider}" "${cur_cli}" "${2}"
                     _git_regenerate_envrc
@@ -1909,10 +1910,12 @@ git-sync-projects() {
         echo ""
         echo "Git project status (${count} in manifest):"
         echo ""
+        # Declared once, outside the loop (D157).
         local i
+        local ctx prov profile_name project_dir profile_path dir_s prof_s
+        local cli host cli_dir envrc_path cli_dir_s envrc_s auth_s ssh_key ssh_key_s
+        local adopt_hint candidate
         for (( i=0; i<count; i++ )); do
-            local ctx prov profile_name project_dir profile_path dir_s prof_s
-            local cli host cli_dir envrc_path cli_dir_s envrc_s auth_s ssh_key ssh_key_s
             ctx=$(yq   ".projects[${i}].context"  "${manifest}")
             prov=$(yq  ".projects[${i}].provider" "${manifest}")
             cli=$(yq   ".projects[${i}].cli // \"\""      "${manifest}")
@@ -1939,9 +1942,9 @@ git-sync-projects() {
 
                 auth_s="$(_git_cli_auth_state "${cli}" "${cli_dir}" "${host}")"
 
-                local adopt_hint=""
+                adopt_hint=""
                 if [[ "${auth_s}" == "none" && -z "$(command ls -A "$(_git_cli_store_dir "${cli}" "${cli_dir}")" 2>/dev/null)" ]]; then
-                    local candidate; candidate="$(_git_find_adopt_candidate "${cli}" "${ctx}")"
+                    candidate="$(_git_find_adopt_candidate "${cli}" "${ctx}")"
                     [[ -n "${candidate}" ]] && adopt_hint=" (candidate store found at ${candidate} — see git-add-project-cli --adopt)"
                 fi
 
@@ -1956,9 +1959,10 @@ git-sync-projects() {
     _git_projects_base_ok "${projects_base}" || return 1
 
     log_info "Syncing ${count} projects from manifest ..."
+    # Declared once, outside the loop (D157).
     local i
+    local ctx prov email key name ssh_key cli host profile_name project_dir profile_path
     for (( i=0; i<count; i++ )); do
-        local ctx prov email key name ssh_key cli host profile_name project_dir profile_path
         ctx=$(yq      ".projects[${i}].context"              "${manifest}")
         prov=$(yq     ".projects[${i}].provider"             "${manifest}")
         email=$(yq    ".projects[${i}].email"                "${manifest}")
