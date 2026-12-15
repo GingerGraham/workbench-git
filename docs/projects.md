@@ -290,6 +290,7 @@ To stop using one project, run `git-remove-project`. To stop using workbench-git
 
 - [Commit signing](signing.md): the signing key a project can carry.
 - [CLI contexts](cli-contexts.md): `gh`, `glab`, `gt` and `fj` logins that follow the folder.
+- [Getting started with git projects](getting-started.md): from a machine with nothing installed to your first signed commit.
 - [Setting up a new employer or client](new-identity.md): a new project from start to finish, across modules.
 - [Reference](reference.md): every function, alias and file.
 - workbench-gpg, [Creating a key](https://github.com/GingerGraham/workbench-gpg/blob/main/docs/new-key.md): a dedicated signing key for a Context, or one key with an extra email address.

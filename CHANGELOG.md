@@ -4,6 +4,26 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **Getting started with git projects**, a new guide (`wb module docs git
+  getting-started`). It takes you from a machine with nothing installed to a
+  cloned repository with the right email, a signed and Verified commit, the
+  right SSH key and the right `gh` login: installing workbench and the tools,
+  an optional password manager and nvm, your global identity, a signing key
+  (new or restored), an SSH key, the project, the CLI login and publishing
+  the key. It ends with a one-block summary and a table of common faults.
+
+### Fixed
+
+- **`gpg-push-github` in the new-employer guide** was shown with a key
+  fingerprint, which the command refuses. The guide now runs it with no
+  argument so you pick the signing subkey from the list, and adds the
+  one-off `gh auth refresh -s write:gpg_key` that `gh` needs before it can
+  upload a GPG key. It also now says to run the command from inside the
+  client's folder, so the key goes to the client's account and not your
+  default one.
+
 ## [1.3.0] - 2026-12-11
 
 ### Added
