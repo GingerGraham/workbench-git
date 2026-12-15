@@ -4,6 +4,8 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-15
+
 ### Fixed
 
 - **`git-sync-projects` no longer prints `name=value` lines under zsh.**
