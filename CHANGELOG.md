@@ -4,6 +4,8 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-15
+
 ### Added
 
 - **Getting started with git projects**, a new guide (`wb module docs git
