@@ -18,7 +18,7 @@ Needs [workbench-core](https://github.com/GingerGraham/workbench-core) only. It 
 wb add git
 ```
 
-New to workbench? Start with [Getting started](https://github.com/GingerGraham/workbench-core/blob/main/docs/guide/getting-started.md).
+New to workbench? Start with [Getting started](https://github.com/GingerGraham/workbench-core/blob/main/docs/guide/getting-started.md). New to git projects? [Getting started with git projects](docs/getting-started.md) goes from a bare machine to your first signed commit.
 
 ## Quick start
 
@@ -49,9 +49,12 @@ A project can have its own `gh`, `glab`, `gt` or `fj` login. direnv switches to 
 
 A project can name an SSH private key, and git over SSH in that folder uses only that key. This is covered in [Projects](docs/projects.md#the-per-project-ssh-key).
 
-### Setting up a new employer or client
+### Getting started, and setting up someone new
 
-One walkthrough takes you from choosing names to a Verified commit, across git, gpg, ssh and your password manager. It says which steps workbench does and which are yours. See [Setting up a new employer or client](docs/new-identity.md).
+Two walkthroughs take you to a Verified commit, across git, gpg, ssh and your password manager. They say which steps workbench does and which are yours.
+
+- [Getting started with git projects](docs/getting-started.md) starts from a machine with nothing installed. It installs the tools, sets your identity and key, and ends with your first signed commit in a project.
+- [Setting up a new employer or client](docs/new-identity.md) is the shorter loop for a machine that is already set up.
 
 ### Aliases, worktrees and tools
 
@@ -64,7 +67,8 @@ About forty short aliases (`gst`, `gco`, `gcm` and so on), `gwt` and `gwt-cd` fo
 | [Projects](docs/projects.md) | You want to understand Contexts and Providers, or add, change or remove one. | `wb module docs git projects` |
 | [Commit signing](docs/signing.md) | You want commits signed, or need to choose between one key and many. | `wb module docs git signing` |
 | [CLI contexts](docs/cli-contexts.md) | `gh`, `glab`, `gt` or `fj` must use a different account in a different folder. | `wb module docs git cli-contexts` |
-| [Setting up a new employer or client](docs/new-identity.md) | You are starting work for someone new. | `wb module docs git new-identity` |
+| [Getting started with git projects](docs/getting-started.md) | You are setting this up for the first time, or on a machine with nothing installed. | `wb module docs git getting-started` |
+| [Setting up a new employer or client](docs/new-identity.md) | This machine is already set up and you are starting work for someone new. | `wb module docs git new-identity` |
 | [Tools](docs/tools.md) | You want `gh`, `glab`, `gt`, `fj`, `yq`, lazygit or hunk, and how each is checked. | `wb module docs git tools` |
 | [Reference](docs/reference.md) | You want every function, alias, installer, setting and file. | `wb module docs git reference` |
 | [Upgrading](docs/upgrading.md) | You are moving from a version that used a post-deploy hook. | `wb module docs git upgrading` |

@@ -2,6 +2,8 @@
 
 This page walks through everything you need to do on a machine when you start work for a new employer or client: where the code lives, who you commit as, which key signs, which SSH key you use, and which `gh` or `glab` account is active.
 
+It assumes workbench, `yq`, `gh`, direnv and your password-manager CLI are already installed, and that you have a global identity. Starting from a machine with nothing on it? Read [Getting started with git projects](getting-started.md) first. It covers those steps, then your first project.
+
 ## The problem
 
 You have a new client, Acme. Their code is on GitHub, and their Azure DevOps holds the infrastructure. You want:
@@ -125,13 +127,15 @@ This needs direnv. [CLI contexts](cli-contexts.md) explains what it sets up. You
 
 ### 6. Publish the signing key
 
-Tell GitHub which public key to trust for your Acme commits. Run this from outside any project folder, or from inside the Acme one if `gh` there is logged in to your Acme account:
+Tell GitHub which public key to trust for your Acme commits. Run this from inside the Acme folder, so it uses your Acme `gh` login and not your default one:
 
 ```sh
-gpg-push-github <fingerprint>
+cd ~/Projects/Acme/GitHub
+gh auth refresh -s write:gpg_key         # once: gh's default login can't add GPG keys
+gpg-push-github                          # pick the [S] subkey from the list
 ```
 
-This uses whichever `gh` login is active where you run it. [Publishing keys](https://github.com/GingerGraham/workbench-gpg/blob/main/docs/publishing.md) covers GitLab and keyservers too. For another provider, check its own documentation for how it verifies signatures.
+This uses whichever `gh` login is active where you run it. To skip the list, pass the subkey's long ID as `gpg-list-signing-keys` prints it. A master key ID or a fingerprint is refused. [Publishing keys](https://github.com/GingerGraham/workbench-gpg/blob/main/docs/publishing.md) covers GitLab and keyservers too. For another provider, check its own documentation for how it verifies signatures.
 
 ### 7. Check it end to end
 
@@ -156,6 +160,7 @@ You did: choose the names, create or restore the key, create the SSH key and add
 
 ## Related
 
+- [Getting started with git projects](getting-started.md): the same route from a machine with nothing installed, including the tools.
 - [Projects](projects.md), [Commit signing](signing.md), [CLI contexts](cli-contexts.md).
 - workbench-gpg, [Creating a key](https://github.com/GingerGraham/workbench-gpg/blob/main/docs/new-key.md) and [Backing up and restoring](https://github.com/GingerGraham/workbench-gpg/blob/main/docs/password-managers.md).
 - workbench-ssh, [SSH agents](https://github.com/GingerGraham/workbench-ssh/blob/main/docs/agents.md).
