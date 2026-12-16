@@ -618,11 +618,11 @@ _git_cli_identity_ok() {
     case "${1:-}" in
         gt)
             out="$(gt --version 2>/dev/null)"
-            printf '%s\n' "${out}" | grep -qi "gitea"
+            grep -qi "gitea" <<< "${out}"
             ;;
         fj)
             out="$(fj version --verbose 2>/dev/null)"
-            printf '%s\n' "${out}" | grep -qi "forgejo-cli"
+            grep -qi "forgejo-cli" <<< "${out}"
             ;;
         *) return 0 ;;
     esac
@@ -1154,7 +1154,7 @@ _git_envrc_values_ok() {
         ''|*[!a-z0-9._-]*) log_error "Context '${slug}' must use only a-z 0-9 . _ - for CLI wiring"; return 1 ;;
     esac
     _git_cli_known "${cli}" || { log_error "CLI must be $(_git_cli_or_list), not '${cli}'"; return 1; }
-    if [[ -n "${host}" ]] && ! printf '%s' "${host}" | grep -Eq '^[A-Za-z0-9.-]+(:[0-9]+)?$'; then
+    if [[ -n "${host}" ]] && ! grep -Eq '^[A-Za-z0-9.-]+(:[0-9]+)?$' <<< "${host}"; then
         log_error "CLI host '${host}' must be a hostname, optionally with :port"
         return 1
     fi

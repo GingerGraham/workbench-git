@@ -477,7 +477,7 @@ _git_forge_asset_url() {
         | grep -o '"browser_download_url": *"[^"]*"' \
         | sed -E 's/.*"browser_download_url": *"([^"]+)".*/\1/' \
         | while IFS= read -r url; do
-              if printf '%s\n' "${url##*/}" | grep -Eq "${regex}"; then
+              if grep -Eq "${regex}" <<< "${url##*/}"; then
                   echo "${url}"
                   break
               fi
@@ -554,7 +554,7 @@ _git_forge_version_matches() {
     local probe="$1" out
     shift
     out="$(_git_forge_version_output "$@")"
-    printf '%s\n' "${out}" | grep -qi "${probe}"
+    grep -qi "${probe}" <<< "${out}"
 }
 
 # _git_foreign_same_name <binary> <probe> <version-command...> — 0 when a
@@ -568,7 +568,7 @@ _git_foreign_same_name() {
     command -v "${binary}" &>/dev/null || return 1
     out="$(_git_forge_version_output "$@")"
     [[ -n "${out}" ]] || return 1
-    ! printf '%s\n' "${out}" | grep -qi "${probe}"
+    ! grep -qi "${probe}" <<< "${out}"
 }
 
 # ── Gitea CLI (gt) ────────────────────────────────────────────────────────────
@@ -800,7 +800,7 @@ install-fj() {
             case "${WORKBENCH_DISTRO}" in
                 debian)
                     policy="$(apt-cache policy "${_FJ_PKG}" 2>/dev/null)"
-                    if printf '%s\n' "${policy}" | grep -q 'Candidate: [0-9]'; then
+                    if grep -q 'Candidate: [0-9]' <<< "${policy}"; then
                         elevation_cmd="$(get-elevation-command)" || return 1
                         ${elevation_cmd} apt-get install -y "${_FJ_PKG}" && ok=0
                     fi
@@ -937,7 +937,7 @@ install-yq() {
     if command -v yq &>/dev/null; then
         local installed_ver
         installed_ver="$(yq --version 2>/dev/null | head -1)"
-        if printf '%s' "${installed_ver}" | grep -qiE '(https://github.com/mikefarah|mikefarah)'; then
+        if grep -qiE '(https://github.com/mikefarah|mikefarah)' <<< "${installed_ver}"; then
             log_info "yq installed: ${installed_ver}"
         else
             log_warn "yq on PATH appears to be a different implementation: ${installed_ver}"

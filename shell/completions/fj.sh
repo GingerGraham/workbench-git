@@ -12,7 +12,7 @@ _fj_cache_dir="${XDG_CACHE_HOME:-${HOME}/.cache}/workbench/completions"
 _fj_version=""
 if command -v fj &>/dev/null; then
     _fj_version_out="$(fj version --verbose 2>/dev/null)"
-    if printf '%s\n' "${_fj_version_out}" | grep -qi "forgejo-cli"; then
+    if grep -qi "forgejo-cli" <<< "${_fj_version_out}"; then
         _fj_version="$(printf '%s\n' "${_fj_version_out}" | head -1 | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+[^ ]*' | head -1)"
     fi
     unset _fj_version_out

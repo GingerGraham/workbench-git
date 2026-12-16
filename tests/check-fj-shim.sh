@@ -101,7 +101,7 @@ arg=[codeberg.org]" ]] && ok "${tag} with WORKBENCH_GIT_FJ_DATA_HOME, the real f
     # ── 3. no other fj on PATH ──────────────────────────────────────────────
     got="$(call "${sh}" "${SHIMS}:/usr/bin:/bin" -- version)"
     rc=0; call "${sh}" "${SHIMS}:/usr/bin:/bin" -- version >/dev/null || rc=$?
-    [[ "${rc}" -eq 127 ]] && echo "${got}" | grep -qF 'wb tools install fj' \
+    [[ "${rc}" -eq 127 ]] && grep -qF 'wb tools install fj' <<< "${got}" \
         && ok "${tag} with no real fj the shim exits 127 and names 'wb tools install fj'" || fail "${tag} no-fj case: rc=${rc}, output: ${got}"
 
     # ── 4. the shim directory twice on PATH, once through a symlink ─────────

@@ -214,7 +214,7 @@ GHSTUB
     drive "${sh}" rm-cred "${profile}" glab >/dev/null
     [[ -z "$(git config --file "${profile}" --get-all credential.https://gitlab.com.helper)" ]] && ok "${tag} credential helper removed" || fail "${tag} credential helper still present"
     got="$(drive "${sh}" write-cred "${profile}" foo)"
-    echo "${got}" | grep -q '^ERROR ' && echo "${got}" | grep -qx 'RC 1' && ok "${tag} credential helper for an unknown CLI is an error" || fail "${tag} unknown CLI was not refused: ${got}"
+    grep -q '^ERROR ' <<< "${got}" && grep -qx 'RC 1' <<< "${got}" && ok "${tag} credential helper for an unknown CLI is an error" || fail "${tag} unknown CLI was not refused: ${got}"
 
     # ── D161: the helper carries the Context's directory ────────────────────
     [[ "$(drive "${sh}" dirvar gh)" == "GH_CONFIG_DIR" && "$(drive "${sh}" dirvar glab)" == "GLAB_CONFIG_DIR" \
@@ -310,7 +310,7 @@ FJSTUB
     git config --file "${WORK}/fixture.inc" --add credential.https://example.org.helper "!pass-helper"
     cp "${WORK}/fixture.inc" "${WORK}/fixture.before"
     got="$(drive "${sh}" write-cred "${WORK}/fixture.inc" fj)"
-    cmp -s "${WORK}/fixture.inc" "${WORK}/fixture.before" && echo "${got}" | grep -q '^INFO fj has no git credential helper' && echo "${got}" | grep -qx 'RC 0' \
+    cmp -s "${WORK}/fixture.inc" "${WORK}/fixture.before" && grep -q '^INFO fj has no git credential helper' <<< "${got}" && grep -qx 'RC 0' <<< "${got}" \
         && ok "${tag} writing fj's (absent) helper leaves the profile byte-identical and says git keeps the global helper" || fail "${tag} fj write-cred changed the profile or stayed silent: ${got}"
     drive "${sh}" rm-cred "${WORK}/fixture.inc" fj codeberg.org >/dev/null
     cmp -s "${WORK}/fixture.inc" "${WORK}/fixture.before" && ok "${tag} removing fj's helper leaves the profile alone when none was written" || fail "${tag} rm-cred changed the profile"
@@ -337,7 +337,7 @@ FJSTUB
         && ok "${tag} verify hints: '<cli> auth status', and 'fj auth list' for fj" || fail "${tag} verify hints are wrong"
     [[ -z "$(drive "${sh}" wiring-note fj)" && -z "$(drive "${sh}" wiring-note gt)" ]] && ok "${tag} no wiring note outside macOS" || fail "${tag} unexpected wiring note"
     got="$(EXTRA_ENV="WORKBENCH_OS=Mac" drive "${sh}" wiring-note fj)"
-    echo "${got}" | grep -q '^WARN On macOS, fj keeps one login store' && ok "${tag} fj on macOS says its logins are shared across Contexts" || fail "${tag} no macOS note for fj: ${got}"
+    grep -q '^WARN On macOS, fj keeps one login store' <<< "${got}" && ok "${tag} fj on macOS says its logins are shared across Contexts" || fail "${tag} no macOS note for fj: ${got}"
     [[ -z "$(EXTRA_ENV="WORKBENCH_OS=Mac" drive "${sh}" wiring-note gt)" ]] && ok "${tag} ...and only fj does" || fail "${tag} gt printed a macOS note"
 }
 

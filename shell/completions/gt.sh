@@ -11,7 +11,7 @@ _gt_cache_dir="${XDG_CACHE_HOME:-${HOME}/.cache}/workbench/completions"
 _gt_version=""
 if command -v gt &>/dev/null; then
     _gt_version_out="$(gt --version 2>/dev/null)"
-    if printf '%s\n' "${_gt_version_out}" | grep -qi "gitea"; then
+    if grep -qi "gitea" <<< "${_gt_version_out}"; then
         _gt_version="$(printf '%s\n' "${_gt_version_out}" | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+[^ ]*' | head -1)"
     fi
     unset _gt_version_out
