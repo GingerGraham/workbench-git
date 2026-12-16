@@ -4,6 +4,8 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-16
+
 ### Added
 
 - **Projects can sign with an SSH key held in 1Password or Bitwarden, from
