@@ -311,6 +311,21 @@ run_suite() { # <shell>
         && [[ ! -s "${WORK}/ssh-add.log" ]] \
         && ok "${tag} --status flags a missing socket and an SSH project with no stored signer, still without ssh-add" || { fail "${tag} status problems"; show; }
 
+    # With core's workbench_pick, the same rows go through it, key hidden.
+    reset
+    run_driver "${sh}" '_git_can_ask() { return 0; }
+        workbench_pick() { echo "$*" > "${WORK}/pick.args"; cat > "${WORK}/pick.in"; printf "%s\n" "${KEY_BW}"; }
+        git-add-project Pick GitHub me@pick.example ssh --no-cli >/dev/null 2>&1'
+    [[ "$(pf pick-github user.signingkey)" == "${KEY_BW}" ]] \
+        && grep -qx -- '--prompt Signing key --value-column 4 --hide-value' "${WORK}/pick.args" \
+        && [[ "$(head -n 1 "${WORK}/pick.in")" == $'WHERE\tTYPE\tCOMMENT\tKEY' ]] \
+        && grep -qxF -- "Bitwarden"$'\t'"ssh-ed25519"$'\t'"key-bw"$'\t'"${KEY_BW}" "${WORK}/pick.in" \
+        && ok "${tag} ssh as the key goes through workbench_pick: where, type and comment, with the key hidden" || { fail "${tag} workbench_pick rows"; show; cat "${WORK}/pick.in"; }
+    reset
+    run_driver "${sh}" '_git_can_ask() { return 0; }; workbench_pick() { cat >/dev/null; return 1; }
+        git-add-project Quit GitHub me@quit.example ssh --no-cli; echo "RC $?"'
+    last_line_is "RC 1" && [[ -z "$(mf Quit email)" ]] \
+        && ok "${tag} quitting the picker creates nothing" || { fail "${tag} picker quit"; show; }
     # ── 6. picker and git-signing-keys ───────────────────────────────────────
     reset
     run_driver "${sh}" 'git-signing-keys' SSH_AUTH_SOCK="${DEF_SOCK}"

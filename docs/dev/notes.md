@@ -69,3 +69,7 @@ The file runs in direnv's own bash, where workbench-core's `log_info` and friend
 `git-list-projects` builds TAB-separated rows in `_git_list_projects_rows` and pipes them into `workbench_table --title-columns 2` (workbench-core D158, Core API 1.16). Columns are as wide as their longest value. Too wide for the terminal, each project prints as a block titled `<context>/<provider>`. The old `%-35s` EMAIL column overran on GitHub and GitLab noreply addresses.
 
 The call is guarded with `command -v`, with `column -t` as the fallback. A host on an older core can refuse the new `core_api` and keep its previous register list, which may still source the updated `shell/git.sh`. `_git_list_projects_rows` prints `-` or `(none)` for an unset value, never an empty cell, because `column -t` merges empty fields on some platforms.
+
+## Choosing a signing key
+
+`_git_pick_ssh_key` passes `WHERE`, `TYPE`, `COMMENT` and a hidden `KEY` column to `workbench_pick` (workbench-core D169, Core API 1.17). The call is guarded with `command -v`, falling back to the numbered list this module printed before, for a host still on an older core.
