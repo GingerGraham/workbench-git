@@ -20,7 +20,7 @@ Ansible's one-time `~/.gitconfig` templating is replaced by two gitconfig layers
 
 ## `gpg-resolve-signing-key`: the soft dependency, from git's side
 
-`git-setup-identity`, `git-add-project` and `git-update-project --signing-key` call `gpg-resolve-signing-key` (workbench-gpg's public function for other modules) through `_git_resolve_signing_key`, only when both `gpg` and that function exist. Otherwise the key is used as given. This is a soft dependency, not a `core_api:` one.
+`git-setup-identity`, `git-add-project` and `git-update-project --signing-key` call `gpg-resolve-signing-key` (workbench-gpg's public function for other modules) through `_git_resolve_signing_key`, only when the key is an OpenPGP key (`_git_signing_format`) and both `gpg` and that function exist. Otherwise the key is used as given. This is a soft dependency, not a `core_api:` one.
 
 The contract git relies on:
 
@@ -28,7 +28,15 @@ The contract git relies on:
 - Exit 1: the key's master has no `[S]` subkey. git aborts the command.
 - A key not in the local secret keyring comes back unchanged, with warnings.
 
-`_git_signing_ready` separately gates `commit.gpgsign` and `tag.gpgsign` on `gpg` being installed.
+## Every signing write goes through `_git_write_signing` (D160)
+
+`_git_write_signing` writes `user.signingkey` and always `gpg.format`, chosen by `_git_signing_format` from the key: SSH key text, `key::…` or anything with a `/` is `ssh`, the rest `openpgp`. A profile that inherits `gpg.format` from `~/.gitconfig` breaks as soon as the global format differs (1Password sets `ssh`), so never write a key without its format. `_git_signing_ready <format>` then gates `commit.gpgsign` and `tag.gpgsign` on that format's signer: `gpg`, or `ssh-keygen` / a configured `gpg.ssh.program`. `git-sync-projects` backfills a missing format through `_git_backfill_signing_format`, and never changes a format that is set.
+
+`git-add-project`, `git-update-project` (when something changed) and `git-sync-projects` end with `_git_settle_layers`, which calls Core API `_wb_layers_settle git` when core is loaded. Tools that append to `~/.gitconfig` (1Password's **Edit Automatically**) otherwise leave lines after the `position: over` block, where they beat every profile.
+
+## Credential helpers carry the Context's directory (D161)
+
+`_git_cred_helper_value` prefixes the CLI's helper with its directory variable (`_git_cli_dir_var`, a descriptor): `!GH_CONFIG_DIR='<dir>' gh auth git-credential`. git runs `!` helpers through `sh`, so the assignment applies to that one process. This makes git over HTTPS independent of direnv; the `.envrc` is still what points the CLI itself at the Context. `_git_remove_credential_helper` recognises both the prefixed form and the plain pre-D161 form, and nothing else. A config path containing `'` or a newline falls back to the plain helper with a warning.
 
 ## Two copies of the hunk difftool steps
 

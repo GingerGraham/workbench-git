@@ -52,6 +52,8 @@ case "${probe}" in
     known)      _git_cli_known "$1" && echo yes || echo no ;;
     host)       _git_cli_default_host "$1" ;;
     cred)       _git_cli_cred_cmd "$1" ;;
+    dirvar)     _git_cli_dir_var "$1" ;;
+    helper)     _git_cred_helper_value "$1" "${2:-}" ;;
     adopt)      _git_cli_adopt_candidates "$1" "$2" ;;
     active)     _git_cli_active_dir "$1" ;;
     store)      _git_cli_store_dir "$1" "$2" ;;
@@ -65,7 +67,7 @@ case "${probe}" in
     verify-hint) _git_cli_verify_hint "$1" ;;
     wiring-note) _git_cli_wiring_note "$1" ;;
     rm-cred-state) :;;
-    write-cred) _git_write_credential_helper "$1" "$2" "${3:-}"; echo "RC $?" ;;
+    write-cred) _git_write_credential_helper "$1" "$2" "${3:-}" "${4:-}"; echo "RC $?" ;;
     rm-cred)    _git_remove_credential_helper "$1" "$2" "${3:-}"; echo "RC $?" ;;
 esac
 DRIVER
@@ -82,13 +84,27 @@ HOME_FIXTURE="${WORK}/home"
 mkdir -p "${HOME_FIXTURE}" "${WORK}/bin"
 # A PATH with the tools the descriptors use and no gh/glab, so presence is
 # whatever a check puts there.
-for tool in cat chmod dirname git grep head ls mkdir rm tr; do
+for tool in cat chmod dirname git grep head ls mkdir rm tr uname; do
     tool_path="$(command -v "${tool}" 2>/dev/null)"
     [[ -n "${tool_path}" ]] && ln -s "${tool_path}" "${WORK}/bin/${tool}"
 done
 PROBE_PATH="${WORK}/bin"
 
 CLIS="gh glab gt fj"
+
+# uname stubs for the fj directory-variable checks, and a gh whose credential
+# helper answers with the GH_CONFIG_DIR it was run with.
+mkdir -p "${WORK}/linux-uname" "${WORK}/darwin-uname" "${WORK}/credgh"
+printf '#!/bin/sh\necho Linux\n' > "${WORK}/linux-uname/uname"
+printf '#!/bin/sh\necho Darwin\n' > "${WORK}/darwin-uname/uname"
+cat > "${WORK}/credgh/gh" <<'GHSTUB'
+#!/bin/sh
+if [ "$1 $2 $3" = "auth git-credential get" ]; then
+    cat >/dev/null
+    printf 'protocol=https\nhost=github.com\nusername=x\npassword=%s\n' "${GH_CONFIG_DIR:-unset}"
+fi
+GHSTUB
+chmod +x "${WORK}/linux-uname/uname" "${WORK}/darwin-uname/uname" "${WORK}/credgh/gh"
 
 run_suite() { # <shell>
     local sh_name="$1" sh got cli
@@ -199,6 +215,50 @@ GHSTUB
     [[ -z "$(git config --file "${profile}" --get-all credential.https://gitlab.com.helper)" ]] && ok "${tag} credential helper removed" || fail "${tag} credential helper still present"
     got="$(drive "${sh}" write-cred "${profile}" foo)"
     echo "${got}" | grep -q '^ERROR ' && echo "${got}" | grep -qx 'RC 1' && ok "${tag} credential helper for an unknown CLI is an error" || fail "${tag} unknown CLI was not refused: ${got}"
+
+    # ── D161: the helper carries the Context's directory ────────────────────
+    [[ "$(drive "${sh}" dirvar gh)" == "GH_CONFIG_DIR" && "$(drive "${sh}" dirvar glab)" == "GLAB_CONFIG_DIR" \
+        && "$(drive "${sh}" dirvar gt)" == "GITEA_CLI_CONFIG_DIR" ]] \
+        && ok "${tag} directory variables: GH_CONFIG_DIR, GLAB_CONFIG_DIR, GITEA_CLI_CONFIG_DIR" || fail "${tag} directory variables wrong"
+    PROBE_PATH="${WORK}/linux-uname:${saved_path}"
+    [[ "$(drive "${sh}" dirvar fj)" == "XDG_DATA_HOME" ]] && ok "${tag} fj on Linux: XDG_DATA_HOME" || fail "${tag} fj on Linux: '$(drive "${sh}" dirvar fj)'"
+    PROBE_PATH="${WORK}/darwin-uname:${saved_path}"
+    [[ -z "$(drive "${sh}" dirvar fj)" ]] && ok "${tag} fj on macOS: none (fj ignores XDG_DATA_HOME there)" || fail "${tag} fj on macOS: '$(drive "${sh}" dirvar fj)'"
+    PROBE_PATH="${saved_path}"
+    got="$(drive "${sh}" helper gh Acme)"
+    [[ "${got}" == "!GH_CONFIG_DIR='${HOME_FIXTURE}/.config/git/gh/acme' gh auth git-credential" ]] \
+        && ok "${tag} with a Context, the gh helper sets GH_CONFIG_DIR to the Context's directory" || fail "${tag} gh helper with Context: '${got}'"
+    [[ "$(drive "${sh}" helper gh)" == "!gh auth git-credential" ]] \
+        && ok "${tag} without a Context, the helper is the plain command" || fail "${tag} plain helper: '$(drive "${sh}" helper gh)'"
+    rm -f "${profile}"
+    drive "${sh}" write-cred "${profile}" glab "" "Acme Corp" >/dev/null
+    got="$(git config --file "${profile}" --get-all credential.https://gitlab.com.helper | tr '\n' '|')"
+    [[ "${got}" == "|!GLAB_CONFIG_DIR='${HOME_FIXTURE}/.config/git/glab/acme-corp' glab auth git-credential|" ]] \
+        && ok "${tag} written with a Context: reset, then the helper with GLAB_CONFIG_DIR (slugged Context)" || fail "${tag} Context helper section: '${got}'"
+    drive "${sh}" rm-cred "${profile}" glab >/dev/null
+    [[ -z "$(git config --file "${profile}" --get-all credential.https://gitlab.com.helper)" ]] \
+        && ok "${tag} the Context form is removed like the plain one" || fail "${tag} Context helper not removed"
+    git config --file "${profile}" --add credential.https://gitlab.com.helper "!OTHER='x' glab-wrapper auth git-credential"
+    drive "${sh}" rm-cred "${profile}" glab >/dev/null
+    [[ -n "$(git config --file "${profile}" --get-all credential.https://gitlab.com.helper)" ]] \
+        && ok "${tag} a helper workbench-git did not write is left alone" || fail "${tag} a foreign helper was removed"
+    rm -f "${profile}"
+    got="$(HOME_FIXTURE="${WORK}/it's home" drive "${sh}" helper gh Acme)"
+    [[ "${got}" == "!gh auth git-credential" ]] \
+        && ok "${tag} a HOME with a quote in it gets the plain helper, not a broken one" || fail "${tag} quoted HOME: '${got}'"
+
+    # git runs the helper with the Context's directory, outside any direnv.
+    rm -f "${profile}"
+    drive "${sh}" write-cred "${profile}" gh "" Acme >/dev/null
+    PROBE_PATH="${WORK}/credgh:${saved_path}"
+    got="$(cd "${WORK}" && printf 'protocol=https\nhost=github.com\n\n' \
+        | env -i HOME="${HOME_FIXTURE}" PATH="${PROBE_PATH}" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+            git -c include.path="${profile}" credential fill 2>/dev/null | sed -n 's/^password=//p')"
+    PROBE_PATH="${saved_path}"
+    [[ "${got}" == "${HOME_FIXTURE}/.config/git/gh/acme" ]] \
+        && ok "${tag} git credential fill runs gh with GH_CONFIG_DIR set, with no direnv and no GH_CONFIG_DIR in the environment" \
+        || fail "${tag} git credential fill gave '${got}'"
+    rm -f "${profile}"
 
     # ── gt and fj: stores read without running anything ─────────────────────
     mkdir -p "${WORK}/gt-with" "${WORK}/gt-without" "${WORK}/fj-with/forgejo-cli" "${WORK}/fj-without"

@@ -176,6 +176,14 @@ op signin
 op vault list
 ```
 
+If you also turn on 1Password's commit signing (an SSH key's **Configure Commit Signing → Edit Automatically**), it appends signing settings to the end of `~/.gitconfig`. Your projects keep their own key, because each project's profile sets its key and `gpg.format`, but the profile block has to stay last in the file. Run this after 1Password edits `~/.gitconfig`:
+
+```sh
+wb files settle git
+```
+
+[If 1Password, or anything else, edits ~/.gitconfig](signing.md#if-1password-or-anything-else-edits-gitconfig) explains why.
+
 ### Check
 
 ```sh
@@ -193,6 +201,8 @@ git-setup-identity
 ```
 
 It asks for your name, a default email, and optionally an editor, diff and merge tool, and a default signing key. Pressing Enter keeps the value shown in brackets. It is safe to run again.
+
+If 1Password already signs your commits, the signing key in brackets is its SSH key. Press Enter to keep it: workbench-git sees it is an SSH key and leaves it as it is.
 
 ## 7. Get a signing key
 
@@ -244,6 +254,19 @@ gpg-list-signing-keys you@acme.example
 It prints the long ID of the `[S]` subkey, such as `ABCD1234EF567890`, and the `git-add-project` line to use it with. The examples on this page write it as `0xABCD1234EF567890`. git and gpg accept both forms.
 
 If you pass the master fingerprint to `git-add-project` by mistake, it resolves it to the signing subkey for you. `gpg-push-github` in step 11 does not: it accepts only the subkey's long ID.
+
+### macOS: let gpg ask for the passphrase outside a terminal
+
+gpg asks for your passphrase through pinentry. Homebrew's default pinentry draws in the terminal, so a commit from an IDE, a GUI client or a script fails with `Inappropriate ioctl for device`. On macOS, use `pinentry-mac` instead:
+
+```sh
+wb tools install pinentry              # offers to set pinentry-mac for gpg-agent; answer Y
+gpg-test-sign <signing-subkey-id>      # a macOS dialog asks for the passphrase
+```
+
+Tick **Save in Keychain** in the dialog and gpg won't ask again on this Mac. That also means any program running as you can sign without asking, so leave it unticked if you'd rather be asked each time the agent's cache runs out.
+
+If you said no to the offer, run `gpg-agent-pinentry "$(command -v pinentry-mac)"` later. On a Linux desktop the same applies to signing from an IDE: see [Signing from an IDE or GUI client](https://github.com/GingerGraham/workbench-gpg/blob/main/docs/troubleshooting.md#signing-from-an-ide-or-gui-client).
 
 ## 8. Get an SSH key
 
@@ -308,7 +331,9 @@ gh auth login                          # log in as your Acme account
 gh auth status
 ```
 
-If `GH_CONFIG_DIR` is empty, direnv is not active in this shell. Open a new terminal (step 3) and `cd` in again.
+If `GH_CONFIG_DIR` is empty, direnv is not active in this shell. workbench-git hooks direnv when a shell starts and you already have a CLI context, so the terminal you ran `git-add-project` in doesn't have it yet. Open a new terminal and `cd` in again.
+
+git over HTTPS doesn't depend on direnv: the project's credential helper names the Context's `gh` config directory itself, so a push from an IDE uses the Acme login too.
 
 When `gh auth login` asks for a protocol, pick the one your remotes will use. It can also upload your SSH public key for you, which replaces the manual upload in step 8.
 
@@ -399,6 +424,8 @@ gpg-remove-master <fingerprint>
 gpg-import-bitwarden                           # "GPG Subkeys Only" item; or gpg-import-1password
 gpg-trust <fingerprint>
 gpg-list-signing-keys you@acme.example
+gpg-agent-pinentry "$(command -v pinentry-mac)"   # macOS only, if you didn't accept the offer
+gpg-test-sign <signing-subkey-id>
 
 # 8. SSH key
 ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_acme -C "you@acme.example"
@@ -425,7 +452,11 @@ git commit --allow-empty -m "Check setup" && git log --show-signature -1
 |---|---|
 | `git-add-project`: "yq is required" or "Wrong yq detected" | Install mikefarah's yq: `wb tools install yq`. On Ubuntu, `python3-yq` can shadow it. |
 | `gh` uses the wrong account inside the project | direnv isn't active. Open a new terminal, `cd` into the folder, check `echo "$GH_CONFIG_DIR"`. Run `git-sync-projects --status`. |
-| `gh` is right in the terminal but `git push` from the IDE uses another account | The IDE didn't inherit direnv's environment, so the credential helper falls back to your default `gh` login. Push from the terminal, or launch the IDE from inside the project folder. |
+| `git push` from the IDE or a script says "Repository not found" or uses another account | The project was wired before its credential helper carried the Context's config directory. Run `git-sync-projects` once. For `gh` itself (not git) outside a terminal, use `direnv exec ~/Projects/Acme/GitHub gh …`. |
+| `git push` from a macOS app says it can't find `gh` | The app's `PATH` has no `/opt/homebrew/bin`. Start the app from a terminal, or add Homebrew's `bin` to its `PATH` in its own settings. |
+| Commits fail in a project with `fatal: failed to write commit object`, and `git config --show-origin gpg.format` shows `ssh` from `~/.gitconfig` | The project's profile has no `gpg.format`, so it took 1Password's global `ssh` and passed a GPG key to the SSH signer. Run `git-sync-projects`, which adds `openpgp` to the profile. |
+| `git config --show-origin user.signingkey` inside a project shows `~/.gitconfig`, not the project's `.inc` | Something appended to `~/.gitconfig` after the project block, such as 1Password's **Edit Automatically**. Run `wb files settle git`. |
+| `gpg: signing failed: Inappropriate ioctl for device` from an IDE, GUI client or script | pinentry can only ask in a terminal. On macOS run `gpg-agent-pinentry "$(command -v pinentry-mac)"`, then `gpg-test-sign`. See [macOS: let gpg ask for the passphrase outside a terminal](#macos-let-gpg-ask-for-the-passphrase-outside-a-terminal). |
 | `gpg: signing failed: No pinentry` | `wb tools install pinentry`. |
 | `gpg: signing failed: No secret key` on commit | The project has the master key ID and the master was removed. Run `gpg-list-signing-keys` and `git-update-project Acme GitHub --signing-key <subkey-id>`. |
 | `gpg-push-github`: "not found among local signing keys" | You passed a master key ID or a fingerprint, or the key is not in your secret keyring. Run `gpg-list-signing-keys`, or run `gpg-push-github` with no argument and pick from the list. |
