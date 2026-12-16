@@ -21,6 +21,14 @@ All notable changes to `workbench-git` are documented here.
   as the signing key.** The prompt says so. An SSH key is saved as given and
   never sent to `gpg-resolve-signing-key`, so pressing Enter on 1Password's
   key no longer warns that it isn't in your keyring.
+- **`git-list-projects` sizes its columns to the data.** Long noreply
+  addresses, such as `12345678+you@users.noreply.github.com`, no longer push
+  the SIGNING KEY, CLI and SSH KEY columns out of line. On a terminal too
+  narrow for the table, each project is shown as a block titled
+  `<context>/<provider>`. Piped or redirected output is always the table,
+  one project per line. This needs a workbench core that has the table
+  helper; run `wb update`, which updates core first. On an older core the
+  table is aligned by `column -t` and never folds.
 
 ### Fixed
 

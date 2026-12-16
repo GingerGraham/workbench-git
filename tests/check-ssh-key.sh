@@ -229,6 +229,17 @@ run_suite() { # <shell>
         fail "[${sh_name}] git-list-projects does not show the ssh key column"; show
     fi
 
+    # With core's workbench_table (Core API 1.16, D158) the rows go to it,
+    # TAB-separated, titled <context>/<provider> when folded.
+    run_driver "${sh}" 'workbench_table() { echo "TABLE $*"; cat; }; git-add-project Personal GitHub me@example.com --no-cli --ssh-key "~/.ssh/id_work" >/dev/null; git-list-projects'
+    if grep -qx 'TABLE --title-columns 2' "${WORK}/out.log" \
+        && grep -q "^CONTEXT$(printf '\t')PROVIDER$(printf '\t')EMAIL$(printf '\t')SIGNING KEY$(printf '\t')CLI$(printf '\t')SSH KEY\$" "${WORK}/out.log" \
+        && grep -q "^Personal$(printf '\t')GitHub$(printf '\t')me@example.com$(printf '\t')(none)$(printf '\t')-$(printf '\t')~/.ssh/id_work\$" "${WORK}/out.log"; then
+        ok "[${sh_name}] git-list-projects hands TAB-separated rows to workbench_table when core has it"
+    else
+        fail "[${sh_name}] git-list-projects does not use workbench_table as expected"; show
+    fi
+
     run_driver "${sh}" 'git-add-project Personal GitHub me@example.com --no-cli --ssh-key "~/.ssh/id_work" >/dev/null; git-sync-projects --status'
     grep -q 'ssh key: ✓.*~/.ssh/id_work' "${WORK}/out.log" \
         && ok "[${sh_name}] git-sync-projects --status shows a present key as ✓" \

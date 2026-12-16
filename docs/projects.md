@@ -93,10 +93,10 @@ git-list-projects
 ```
 
 ```text
-CONTEXT              PROVIDER             EMAIL                               SIGNING KEY                                CLI                SSH KEY
--------              --------             -----                               -----------                                ---                -------
-Personal             GitHub               you@example.com                     (none)                                     -                  -
-Acme                 AzureDevOps          you@acme.example                    (none)                                     -                  -
+CONTEXT   PROVIDER     EMAIL             SIGNING KEY  CLI  SSH KEY
+-------   --------     -----             -----------  ---  -------
+Personal  GitHub       you@example.com   (none)       -    -
+Acme      AzureDevOps  you@acme.example  (none)       -    -
 
 Projects base: ~/Projects
 ```
@@ -190,6 +190,18 @@ git-list-projects
 ```
 
 Shows every project, with its email, signing key, CLI wiring and SSH key, and then the projects base.
+
+Columns are as wide as their longest value. When the table is wider than your terminal, each project is printed as a block instead, so long values such as noreply addresses don't wrap into the next column:
+
+```text
+personal/github
+  email        12345678+you@users.noreply.github.com
+  signing key  0123456789ABCDEF
+  cli          gh
+  ssh key      -
+```
+
+Piped or redirected output (`git-list-projects | grep acme`) is always the table, one project per line. If your workbench core is out of date, the table is still aligned, but it never switches to blocks. `wb update` brings it up to date.
 
 ### git-sync-projects
 

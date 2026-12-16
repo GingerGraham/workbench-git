@@ -47,3 +47,9 @@ The contract git relies on:
 `files/workbench-git-context.sh` uses `${HOME}/.config/git` for the CLI config directories, matching `shell/git.sh`. It is not XDG-driven, unlike its own install path under `$XDG_CONFIG_HOME/direnv/lib/`. Honouring `XDG_CONFIG_HOME` in one place and not the other would point `GH_CONFIG_DIR` at an empty directory.
 
 The file runs in direnv's own bash, where workbench-core's `log_info` and friends aren't loaded, so it uses direnv's `log_status`. Leave that as it is.
+
+## `git-list-projects` prints through core's `workbench_table`
+
+`git-list-projects` builds TAB-separated rows in `_git_list_projects_rows` and pipes them into `workbench_table --title-columns 2` (workbench-core D158, Core API 1.16). Columns are as wide as their longest value. Too wide for the terminal, each project prints as a block titled `<context>/<provider>`. The old `%-35s` EMAIL column overran on GitHub and GitLab noreply addresses.
+
+The call is guarded with `command -v`, with `column -t` as the fallback. A host on an older core can refuse the new `core_api` and keep its previous register list, which may still source the updated `shell/git.sh`. `_git_list_projects_rows` prints `-` or `(none)` for an unset value, never an empty cell, because `column -t` merges empty fields on some platforms.

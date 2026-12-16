@@ -1514,9 +1514,27 @@ git-list-projects() {
         return 0
     fi
 
-    printf '\n%-20s %-20s %-35s %-42s %-18s %s\n' "CONTEXT" "PROVIDER" "EMAIL" "SIGNING KEY" "CLI" "SSH KEY"
-    printf '%-20s %-20s %-35s %-42s %-18s %s\n'   "-------" "--------" "-----" "-----------" "---" "-------"
+    # Column widths follow the data: noreply addresses (GitHub's
+    # <id>+<user>@users.noreply.github.com, GitLab's) run past any fixed
+    # width. Too wide for the terminal, each project prints as a block
+    # titled <context>/<provider> (workbench-core D158).
+    echo ""
+    if command -v workbench_table >/dev/null 2>&1; then
+        _git_list_projects_rows "${manifest}" "${count}" | workbench_table --title-columns 2
+    else
+        _git_list_projects_rows "${manifest}" "${count}" | column -t -s "$(printf '\t')"
+    fi
+    printf '\nProjects base: %s\n\n' "${base}"
+}
+
+# _git_list_projects_rows <manifest> <count>
+# git-list-projects' rows, TAB-separated, header first. Every cell has a
+# value ("-" or "(none)" when unset), so the column -t fallback, which
+# merges empty fields on some platforms, keeps the columns in line.
+_git_list_projects_rows() {
+    local manifest="$1" count="$2"
     local i cli host cli_col
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "CONTEXT" "PROVIDER" "EMAIL" "SIGNING KEY" "CLI" "SSH KEY"
     for (( i=0; i<count; i++ )); do
         cli=$(yq  ".projects[${i}].cli // \"\""      "${manifest}")
         host=$(yq ".projects[${i}].cli_host // \"\"" "${manifest}")
@@ -1527,7 +1545,7 @@ git-list-projects() {
         else
             cli_col="-"
         fi
-        printf '%-20s %-20s %-35s %-42s %-18s %s\n' \
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
             "$(yq ".projects[${i}].context"              "${manifest}")" \
             "$(yq ".projects[${i}].provider"             "${manifest}")" \
             "$(yq ".projects[${i}].email"                "${manifest}")" \
@@ -1535,7 +1553,6 @@ git-list-projects() {
             "${cli_col}" \
             "$(yq ".projects[${i}].ssh_key // \"-\""    "${manifest}")"
     done
-    printf '\nProjects base: %s\n\n' "${base}"
 }
 
 # Add a new context/provider project.
