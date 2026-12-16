@@ -4,6 +4,12 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- **Choosing a signing key with `ssh` uses the same numbered picker as the
+  other modules.** Type a number, or part of the comment, type or source to
+  narrow the list; `q` gives up.
+
 ## [1.6.0] - 2026-12-16
 
 ### Added

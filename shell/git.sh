@@ -679,8 +679,10 @@ _git_ssh_keys_collect() {
 # _git_can_ask — a person is there to answer a prompt.
 _git_can_ask() { [[ -t 0 ]]; }
 
-# _git_pick_ssh_key — a numbered list of _git_ssh_keys_collect on stderr,
-# then the chosen key line on stdout. Used when "ssh" is given as the key.
+# _git_pick_ssh_key — asks which of _git_ssh_keys_collect's keys to use, and
+# prints the chosen key line. Used when "ssh" is given as the key. Core's
+# workbench_pick (Core API 1.17) does the asking; a host still on an older
+# core gets a plain numbered list on stderr.
 _git_pick_ssh_key() {
     if ! _git_can_ask; then
         log_error "'ssh' as the signing key picks from a list, which needs a terminal. Pass the key text instead; git-signing-keys lists them." >&2
@@ -691,6 +693,23 @@ _git_pick_ssh_key() {
     if [[ -z "${rows}" ]]; then
         log_error "No SSH keys found in 1Password, Bitwarden, SSH_AUTH_SOCK or ~/.ssh/*.pub. Unlock your password manager's app, or create a key, and try again." >&2
         return 1
+    fi
+    if command -v workbench_pick &>/dev/null; then
+        line="$({
+            printf 'WHERE\tTYPE\tCOMMENT\tKEY\n'
+            awk -F '\t' '{
+                split($2, part, " ")
+                comment = $2
+                sub(/^[^ ]+ +[^ ]+ */, "", comment)
+                if (comment == "") comment = substr(part[2], 1, 16) "..."
+                print $1 "\t" part[1] "\t" comment "\t" $2
+            }' <<< "${rows}"
+        } | workbench_pick --prompt "Signing key" --value-column 4 --hide-value)" || {
+            log_error "No signing key chosen" >&2
+            return 1
+        }
+        printf '%s\n' "${line}"
+        return 0
     fi
     echo "SSH keys:" >&2
     while IFS= read -r row; do

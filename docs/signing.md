@@ -89,7 +89,7 @@ git-signing-keys                       # the SSH keys you can sign with, and whe
 git-add-project Acme GitHub you@acme.example ssh
 ```
 
-`ssh` in place of the key shows the list from `git-signing-keys` and asks which to use. You can also pass the key text from that list, in quotes:
+`ssh` in place of the key shows the list from `git-signing-keys` and asks which to use. Type its number, or part of its comment to narrow the list; `q` gives up. You can also pass the key text from that list, in quotes:
 
 ```sh
 git-add-project Acme GitHub you@acme.example "ssh-ed25519 AAAAC3Nza... Acme signing"
