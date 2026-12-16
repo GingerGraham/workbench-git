@@ -10,8 +10,8 @@ Explained in [Projects](projects.md). All need `yq` version 4 except `git-projec
 
 | Function | Usage |
 |---|---|
-| `git-add-project` | `git-add-project <context> <provider> <email> [signing-key] [name] [--no-cli] [--ssh-key <path>]` |
-| `git-update-project` | `git-update-project <context> <provider> [--email <e>] [--signing-key <k>] [--name <n>] [--ssh-key <path\|none>] [--cli <gh\|glab\|gt\|fj\|none>] [--cli-host <hostname>]` |
+| `git-add-project` | `git-add-project <context> <provider> <email> [signing-key\|ssh] [name] [--no-cli] [--ssh-key <path>] [--signing-agent <auto\|1password\|bitwarden\|default\|socket>]` |
+| `git-update-project` | `git-update-project <context> <provider> [--email <e>] [--signing-key <k\|ssh>] [--signing-agent <a>] [--name <n>] [--ssh-key <path\|none>] [--cli <gh\|glab\|gt\|fj\|none>] [--cli-host <hostname>]` |
 | `git-remove-project` | `git-remove-project <context> <provider>` |
 | `git-list-projects` | `git-list-projects` |
 | `git-sync-projects` | `git-sync-projects [--status]` |
@@ -35,6 +35,9 @@ Explained in [Commit signing](signing.md).
 | Function | Usage |
 |---|---|
 | `git-setup-identity` | `git-setup-identity` (interactive) |
+| `git-signing-keys` | `git-signing-keys [filter]`: the SSH keys you can sign with, and where each is |
+| `git-test-sign` | `git-test-sign`: signs a test message as a commit where you are would |
+| `git-push-signing-key` | `git-push-signing-key <context> <provider>`: registers the project's signing key with its provider |
 
 ### Diff tool
 
@@ -130,6 +133,7 @@ Run with `wb tools install <name>`. Where each comes from and how each download 
 | Name | Default | Effect | Where to set it |
 |---|---|---|---|
 | `WORKBENCH_GIT_CONTEXT_EXPORT_TOKEN` | `false` | When `true`, exports `GITHUB_PERSONAL_ACCESS_TOKEN` from the active `gh` login. Off by default because every process your shell starts can read it. See [The token export opt-in](cli-contexts.md#the-token-export-opt-in). Must be `export`ed. | `settings.sh` |
+| `WORKBENCH_GIT_OP_SSH_SIGN` | `/Applications/1Password.app/Contents/MacOS/op-ssh-sign` on macOS, `/opt/1Password/op-ssh-sign` on Linux | Where 1Password's `op-ssh-sign` is, for an install somewhere else. See [SSH signing](signing.md#ssh-signing). Must be `export`ed. | `settings.sh` |
 | `XDG_CONFIG_HOME` | `~/.config` | Where direnv looks for its library. If you set it elsewhere, [CLI contexts](cli-contexts.md#limitations) shows how to link the file. | Your shell |
 | `XDG_STATE_HOME` | `~/.local/state` | Where the marker file for CLI contexts goes. | Your shell |
 | `XDG_CACHE_HOME` | `~/.cache` | Where the `gh`, `glab`, `gt` and `fj` completion scripts are cached. | Your shell |
@@ -148,11 +152,13 @@ This module has no overrides file. `settings.sh` is `~/.config/workbench/local/s
 | `~/.local/share/workbench/modules/git/files/ignore` and `.../attributes` | workbench-git | Replaced on every update. Don't edit them. |
 | `~/.config/git/projects.yml` | You, and the project commands | Never. Created by your first `git-add-project`. |
 | `~/.config/git/project-includes` | workbench-git | Rebuilt by the project commands. Missing until your first project, and git ignores it when missing. |
-| `~/.config/git/profiles/<context>-<provider>.inc` | workbench-git creates it. You may edit it | Not rewritten by updates or `git-sync-projects`. |
+| `~/.config/git/profiles/<context>-<provider>.inc` | workbench-git creates it. You may edit it | Not rewritten by updates. `git-sync-projects` adds a missing `gpg.format`, and rewrites an SSH key's signer lines (`gpg.ssh.program`, `gpg.ssh.allowedSignersFile`, `workbench.sshSigningAgent`) from `projects.yml`; nothing else. |
+| `~/.config/git/allowed_signers` | workbench-git | Rebuilt by the project commands from `projects.yml`: the SSH signing keys of your projects, for `git log --show-signature`. Removed when no project signs with an SSH key. A file there that workbench-git didn't write is left alone. |
 | `~/.config/git/profiles/local.inc` | You | Never. Optional. |
 | `~/.config/direnv/lib/workbench-git-context.sh` | workbench-git | Replaced on every update. |
 | `~/.config/git/<cli>/<context>/`, for `gh`, `glab`, `gt` and `fj` | The CLI owns the contents | Never. |
 | `~/.local/share/workbench/modules/git/files/shims/fj` | workbench-git | Replaced on every update, and removed with the module. The `fj` command that CLI contexts put first on `PATH` inside an `fj` project. |
+| `~/.local/share/workbench/modules/git/files/bin/wb-ssh-sign` | workbench-git | Replaced on every update, and removed with the module. The signing program for a project whose SSH key is in Bitwarden's or another named agent. |
 | `<projects base>/<context>/<provider>/.envrc` | workbench-git | Rewritten by the project commands, for projects with a CLI. |
 | `<projects base>/<context>/<provider>/.envrc.local` | You | Never. |
 | `~/.local/state/workbench/git-cli-contexts` | workbench-git | Created and removed with the first and last CLI context. |

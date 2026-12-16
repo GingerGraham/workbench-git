@@ -44,7 +44,7 @@ Names may use letters, digits, spaces, `.`, `_` and `-`. See [Names](projects.md
 
 ### 2. Get a signing key
 
-You have three choices. Pick one. [One key or a key per Context](signing.md#one-key-or-a-key-per-context) explains the trade-off.
+You have four choices: three GPG routes and an SSH key. Pick one. [GPG or SSH?](signing.md#gpg-or-ssh) compares the two kinds, and [One key or a key per Context](signing.md#one-key-or-a-key-per-context) explains the trade-off between one key and several.
 
 **A dedicated key for Acme.** Best when Acme controls the identity, or you expect to leave cleanly.
 
@@ -81,6 +81,14 @@ Find the signing subkey for the next step:
 ```sh
 gpg-list-signing-keys you@acme.example
 ```
+
+**An SSH key in your password manager.** Best when 1Password or Bitwarden already holds your SSH keys. Turn on the app's SSH agent, add or create the key in the app, then:
+
+```sh
+git-signing-keys                   # what workbench-git can see, and where
+```
+
+In step 4, put `ssh` where the signing key goes and pick the key from the list. [SSH signing](signing.md#ssh-signing) explains how the right agent is found.
 
 ### 3. Get an SSH key
 
@@ -127,15 +135,21 @@ This needs direnv. [CLI contexts](cli-contexts.md) explains what it sets up. You
 
 ### 6. Publish the signing key
 
-Tell GitHub which public key to trust for your Acme commits. Run this from inside the Acme folder, so it uses your Acme `gh` login and not your default one:
+Tell GitHub which public key to trust for your Acme commits. First give your Acme `gh` login the permission, from inside the Acme folder:
 
 ```sh
 cd ~/Projects/Acme/GitHub
-gh auth refresh -s write:gpg_key         # once: gh's default login can't add GPG keys
-gpg-push-github                          # pick the [S] subkey from the list
+gh auth refresh -s write:gpg_key         # a GPG key
+gh auth refresh -s admin:ssh_signing_key # an SSH key
 ```
 
-This uses whichever `gh` login is active where you run it. To skip the list, pass the subkey's long ID as `gpg-list-signing-keys` prints it. A master key ID or a fingerprint is refused. [Publishing keys](https://github.com/GingerGraham/workbench-gpg/blob/main/docs/publishing.md) covers GitLab and keyservers too. For another provider, check its own documentation for how it verifies signatures.
+Then publish the project's key, whichever kind it is:
+
+```sh
+git-push-signing-key Acme GitHub
+```
+
+It uses the project's `gh` login. A GPG key goes through workbench-gpg's `gpg-push-github`; an SSH key is added as a signing key. With GitLab it uses `glab`. For another provider it prints the key and where to add it. [Publishing the key](signing.md#publishing-the-key) has the details, and [Publishing keys](https://github.com/GingerGraham/workbench-gpg/blob/main/docs/publishing.md) covers keyservers for GPG keys.
 
 ### 7. Check it end to end
 
