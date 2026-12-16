@@ -29,6 +29,12 @@ command -v git >/dev/null 2>&1 || { echo "SKIP: git is not installed"; exit 0; }
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT
 
+# git finds the global config through more than HOME: with XDG_CONFIG_HOME
+# set and no ~/.gitconfig, `git config --global` writes to
+# $XDG_CONFIG_HOME/git/config, so redirecting HOME alone rewrites the
+# runner's own identity. Drop every variable that points git elsewhere.
+unset XDG_CONFIG_HOME GIT_CONFIG GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM
+
 # Driver, sourced by whichever shell is under test: core's helpers stubbed,
 # shell/git.sh sourced, then one scenario run inside ${REPO} ("$1").
 cat > "${WORK}/driver.sh" <<'DRIVER'
