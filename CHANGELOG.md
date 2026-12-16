@@ -24,6 +24,18 @@ All notable changes to `workbench-git` are documented here.
 
 ### Fixed
 
+- **`git push` from an IDE, a GUI client or a script said "Repository not
+  found", or used the wrong account.** The project's credential helper was
+  `!gh auth git-credential`, which reads `GH_CONFIG_DIR` from the
+  environment, and only a direnv-loaded shell has it. The helper now sets the
+  CLI's config directory on the command itself, for example
+  `!GH_CONFIG_DIR='/home/you/.config/git/gh/acme' gh auth git-credential`
+  (`GLAB_CONFIG_DIR` for `glab`, `GITEA_CLI_CONFIG_DIR` for `gt`, and
+  `XDG_DATA_HOME` for `fj` on Linux), so git over HTTPS uses the Context's
+  login wherever the project's profile applies. Run `git-sync-projects` once
+  to convert existing projects. Running the CLI itself outside direnv still
+  needs `direnv exec <project-folder> gh …`. See `workbench-core`'s
+  `docs/decisions-log.md` D161.
 - **Commits in a project failed when 1Password's commit signing was set up.**
   1Password sets `gpg.format = ssh` in `~/.gitconfig`. A project profile set
   the signing key but not the format, inherited `ssh`, and git handed the GPG

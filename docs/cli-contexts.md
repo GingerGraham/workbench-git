@@ -14,15 +14,23 @@ A project that has a CLI context gets three things:
 
 1. **Its own config directory.** The CLI stores its login in a config directory. workbench-git creates one per Context and CLI at `~/.config/git/<cli>/<context>/`, with the Context in lower case, for example `~/.config/git/gh/acme/`. Only you can read it, and the logins inside it are owned by the CLI.
 2. **A `.envrc` in the project folder.** [direnv](https://direnv.net) is a tool that runs a folder's `.envrc` when you enter it and undoes its effects when you leave. The generated file points the CLI at the config directory above, so the CLI there reads that login. How it does that depends on the CLI. See [Which CLIs, and how each is wired](#which-clis-and-how-each-is-wired).
-3. **A scoped credential helper, where the CLI has one.** In the project's profile, workbench-git sets git's `credential.helper` for the forge to `gh auth git-credential`, `glab auth git-credential` or `gt auth git-credential`. So `git push` over HTTPS inside the project uses that login too. A bare `helper =` line first clears any helper from your global config, so a keyring helper is not tried before it. `fj` has no credential helper, so for `fj` this part is skipped.
+3. **A scoped credential helper, where the CLI has one.** In the project's profile, workbench-git sets git's `credential.helper` for the forge to the CLI's helper, with the Context's config directory set on the command itself:
+
+   ```ini
+   [credential "https://github.com"]
+       helper =
+       helper = "!GH_CONFIG_DIR='/home/you/.config/git/gh/acme' gh auth git-credential"
+   ```
+
+   So `git push` over HTTPS inside the project uses that login, wherever git runs: a terminal, an IDE, a GUI client or a script. None of those needs direnv for git. A bare `helper =` line first clears any helper from your global config, so a keyring helper is not tried before it. `fj` has no credential helper, so for `fj` this part is skipped.
 
 ### Which CLIs, and how each is wired
 
 | CLI | Forge | Environment the `.envrc` sets | Credential helper |
 |---|---|---|---|
-| `gh` | GitHub | `GH_CONFIG_DIR`, and `GH_HOST` for another host | `gh auth git-credential` |
-| `glab` | GitLab | `GLAB_CONFIG_DIR`, and `GITLAB_HOST` for another host | `glab auth git-credential` |
-| `gt` | Gitea | `GITEA_CLI_CONFIG_DIR`, and `GITEA_CLI_HOST` for another host | `gt auth git-credential` |
+| `gh` | GitHub | `GH_CONFIG_DIR`, and `GH_HOST` for another host | `gh auth git-credential`, with `GH_CONFIG_DIR` |
+| `glab` | GitLab | `GLAB_CONFIG_DIR`, and `GITLAB_HOST` for another host | `glab auth git-credential`, with `GLAB_CONFIG_DIR` |
+| `gt` | Gitea | `GITEA_CLI_CONFIG_DIR`, and `GITEA_CLI_HOST` for another host | `gt auth git-credential`, with `GITEA_CLI_CONFIG_DIR` |
 | `fj` | Forgejo, such as Codeberg | `WORKBENCH_GIT_FJ_DATA_HOME`, and a `fj` command that reads it (below) | none |
 
 `fj` has no setting for where its logins are kept. It keeps them in `forgejo-cli/keys.json` under the user data directory, which follows `XDG_DATA_HOME`. Setting `XDG_DATA_HOME` for the whole project would move the data of every other tool too, so workbench-git does not do that. Instead the `.envrc` puts a small `fj` command first on your `PATH`. It runs the real `fj` with `XDG_DATA_HOME` set to the Context's directory, for that one process, and nothing else. A `fj` login for a Context is therefore at `~/.config/git/fj/<context>/forgejo-cli/keys.json`.
@@ -51,7 +59,13 @@ Put your own additions in `.envrc.local` in the same folder. workbench-git never
 
 The config directory is per Context and per CLI, not per Provider. Two Providers under one Context that both use `gh` share one `gh` login store, which can hold several hosts.
 
-direnv does the switching, so it must be installed and hooked into your shell. If nothing else has hooked it, workbench-git hooks it for you when you have a CLI context. [direnv](https://github.com/GingerGraham/workbench-shell/blob/main/docs/direnv.md) in workbench-shell covers installing it and its settings.
+direnv does the switching for the CLI itself, so it must be installed and hooked into your shell. If nothing else has hooked it, workbench-git hooks it for you when you have a CLI context. It does that as a shell starts, so after your first CLI context, open a new terminal.
+
+Outside direnv, git over HTTPS still uses the right login, through the credential helper above. Running the CLI itself is different: `gh pr create` from a script or an IDE task uses your default login unless the Context's variable is set. Use `direnv exec <project-folder> gh …` there.
+
+The helper runs the CLI by name, so the CLI must be on the `PATH` that the IDE or GUI client has. On macOS an app started from the Dock may not have `/opt/homebrew/bin`. If `git push` from such an app says it can't find `gh`, start the app from a terminal, or add Homebrew's `bin` to the app's `PATH` in its own settings.
+
+Profiles wired before this change have the plain helper. `git-sync-projects` rewrites the helper for every project with a CLI context. [direnv](https://github.com/GingerGraham/workbench-shell/blob/main/docs/direnv.md) in workbench-shell covers installing it and its settings.
 
 workbench-git runs `direnv allow` on each `.envrc` it writes, or finds already correct. The context is therefore active the first time you `cd` in. Before it does, it checks what goes into the file: the Context in lower case may use only `a-z 0-9 . _ -`, the CLI must be `gh`, `glab`, `gt` or `fj`, and a host must be a hostname with an optional `:port`.
 
@@ -180,7 +194,7 @@ GITHUB_PERSONAL_ACCESS_TOKEN="$(gh auth token)" <tool>
 
 ## Limitations
 
-- **Tools that don't inherit direnv's environment.** The credential helper runs the CLI, which reads its config directory from the environment. A git operation started by a process that did not inherit direnv's environment, such as some IDE integrations and background daemons, falls back to your default login.
+- **Running the CLI outside direnv.** git over HTTPS gets the right login anywhere, because the credential helper carries the Context's directory. The CLI run directly, from a script, an IDE task or a background job, doesn't: it reads its config directory from the environment and falls back to your default login. Use `direnv exec <project-folder> <command>`.
 - **`XDG_CONFIG_HOME`.** direnv reads its library from `$XDG_CONFIG_HOME/direnv/lib`, and workbench-git installs its file under `~/.config/direnv/lib`. If you set `XDG_CONFIG_HOME` to somewhere else, wiring a project warns you and prints the `ln -s` command that makes the file visible.
 - **`fj` and git over HTTPS.** `fj` has no credential helper, so `git push` over HTTPS in an `fj` project uses whatever helper git already has, or asks for a password. Use SSH, or a token in your usual helper.
 - **A different `gt` or `fj`.** Other tools use these names too: Graphite's CLI is also `gt`. `wb tools install gt` and `wb tools install fj` stop, and say so, when they find a different one on your `PATH`, and the commands here do not treat it as Gitea's or Forgejo's.

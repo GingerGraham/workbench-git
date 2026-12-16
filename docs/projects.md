@@ -199,7 +199,7 @@ git-sync-projects [--status]
 
 Makes the disk match `projects.yml`. Use it after you edit `projects.yml` by hand, move to a new machine with the same file, or fix a project that was left out because of a bad name.
 
-Without options, it creates any project folder and profile that is missing, rewires CLI contexts, and rebuilds `project-includes` and the generated `.envrc` files. It does not rewrite the identity in a profile that already exists, and it never moves your repositories. It adds one thing to an existing profile: a `gpg.format` matching its signing key, when the profile has a key and no format. Last, it puts the project block back at the end of `~/.gitconfig` if anything was appended after it.
+Without options, it creates any project folder and profile that is missing, rewires CLI contexts (including each credential helper), and rebuilds `project-includes` and the generated `.envrc` files. It does not rewrite the identity in a profile that already exists, and it never moves your repositories. It adds one thing to an existing profile: a `gpg.format` matching its signing key, when the profile has a key and no format. Last, it puts the project block back at the end of `~/.gitconfig` if anything was appended after it.
 
 `--status` changes nothing. It shows, for each project, whether its folder, profile and SSH key file exist, the signing format and whether it matches the key, and for CLI contexts whether the config directory, `.envrc` and a stored login exist.
 

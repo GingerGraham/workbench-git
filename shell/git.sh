@@ -690,6 +690,20 @@ _git_cli_cred_cmd() {
     esac
 }
 
+# _git_cli_dir_var <cli> — the variable that points the CLI's own process
+# at a Context's directory, for the credential helper (workbench-core D161).
+# Empty when there is none: fj on macOS ignores XDG_DATA_HOME, which is why
+# the direnv shim is Linux-only too.
+_git_cli_dir_var() {
+    case "${1:-}" in
+        gh)   echo "GH_CONFIG_DIR" ;;
+        glab) echo "GLAB_CONFIG_DIR" ;;
+        gt)   echo "GITEA_CLI_CONFIG_DIR" ;;
+        fj)   [[ "$(uname -s)" == "Linux" ]] && echo "XDG_DATA_HOME" ;;
+    esac
+    return 0
+}
+
 # _git_cli_active_dir <cli> — the store the current environment points the
 # CLI at (empty when none). Used to skip the adopt probe inside a project.
 _git_cli_active_dir() {
@@ -1204,16 +1218,43 @@ EOF
     _git_allow_envrc "${envrc_path}"
 }
 
+# _git_cred_helper_value <cli> <context> — the helper line for a project.
+# With a Context, the CLI's directory variable is set on the helper command
+# itself, so git over HTTPS uses the Context's login wherever the project's
+# profile applies: IDEs, GUI clients and scripts don't load direnv
+# (workbench-core D161). Without a Context, or where the path can't be
+# single-quoted safely, the plain command — the pre-D161 form.
+_git_cred_helper_value() {
+    local cli="$1" context="${2:-}"
+    local cred_cmd; cred_cmd="$(_git_cli_cred_cmd "${cli}")"
+    [[ -z "${cred_cmd}" ]] && return 0
+    local var; var="$(_git_cli_dir_var "${cli}")"
+    if [[ -z "${context}" || -z "${var}" ]]; then
+        printf '%s\n' "${cred_cmd}"
+        return 0
+    fi
+    local dir; dir="$(_git_cli_config_dir "${cli}" "${context}")"
+    case "${dir}" in
+        *\'*|*$'\n'*)
+            log_warn "${dir} can't be written into a credential helper safely; git over HTTPS outside direnv will use ${cli}'s default login" >&2
+            printf '%s\n' "${cred_cmd}"
+            return 0 ;;
+    esac
+    printf "!%s='%s' %s\n" "${var}" "${dir}" "${cred_cmd#!}"
+}
+
 # Reset and write the git credential helper for a CLI into a profile .inc.
 # The bare "helper =" resets the inherited helper list so a globally
 # configured libsecret/store/osxkeychain helper isn't consulted first inside
 # the project tree — see the known limitation in this repo's README.
 # A CLI with no helper (_git_cli_cred_cmd prints nothing) leaves the profile
 # alone: a reset with nothing after it would leave git with no helper.
+#
+# Usage: _git_write_credential_helper <profile> <cli> [host] [context]
 _git_write_credential_helper() {
-    local profile_path="$1" cli="$2" host="${3:-}"
+    local profile_path="$1" cli="$2" host="${3:-}" context="${4:-}"
     _git_cli_known "${cli}" || { log_error "_git_write_credential_helper: unknown CLI '${cli}'"; return 1; }
-    local cred_cmd; cred_cmd="$(_git_cli_cred_cmd "${cli}")"
+    local cred_cmd; cred_cmd="$(_git_cred_helper_value "${cli}" "${context}")"
     if [[ -z "${cred_cmd}" ]]; then
         log_info "${cli} has no git credential helper. git over HTTPS in this project keeps using your global helper (or use SSH)."
         return 0
@@ -1233,8 +1274,11 @@ _git_remove_credential_helper() {
     _git_cli_known "${cli}" || return 0
     [[ -f "${profile_path}" ]] || return 0
     local section="credential.https://${host:-$(_git_cli_default_host "${cli}")}"
+    # Both forms workbench-git writes: plain, and with the Context's
+    # directory variable in front (D161). cli is a known name, so it is
+    # safe inside the pattern.
     git config --file "${profile_path}" --get-all "${section}.helper" 2>/dev/null \
-        | grep -qxF "!${cli} auth git-credential" || return 0
+        | grep -qxE "!([A-Z_]+='[^']*' )?${cli} auth git-credential" || return 0
     git config --file "${profile_path}" --remove-section "${section}" 2>/dev/null || true
 }
 
@@ -1292,7 +1336,7 @@ _git_wire_project_cli() {
         if ! _git_cli_present "${cli}"; then
             log_warn "${cli} is not installed — not changing git's credential helper for this project yet (git would have no helper). Install it (wb tools install ${cli}), then run: git-sync-projects"
         else
-            _git_write_credential_helper "${profile_path}" "${cli}" "${host}"
+            _git_write_credential_helper "${profile_path}" "${cli}" "${host}" "${context}"
             log_info "Credential helper: ${profile_path}"
         fi
     else

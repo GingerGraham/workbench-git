@@ -34,6 +34,10 @@ The contract git relies on:
 
 `git-add-project`, `git-update-project` (when something changed) and `git-sync-projects` end with `_git_settle_layers`, which calls Core API `_wb_layers_settle git` when core is loaded. Tools that append to `~/.gitconfig` (1Password's **Edit Automatically**) otherwise leave lines after the `position: over` block, where they beat every profile.
 
+## Credential helpers carry the Context's directory (D161)
+
+`_git_cred_helper_value` prefixes the CLI's helper with its directory variable (`_git_cli_dir_var`, a descriptor): `!GH_CONFIG_DIR='<dir>' gh auth git-credential`. git runs `!` helpers through `sh`, so the assignment applies to that one process. This makes git over HTTPS independent of direnv; the `.envrc` is still what points the CLI itself at the Context. `_git_remove_credential_helper` recognises both the prefixed form and the plain pre-D161 form, and nothing else. A config path containing `'` or a newline falls back to the plain helper with a warning.
+
 ## Two copies of the hunk difftool steps
 
 `git-use-hunk --global` (`shell/git.sh`) and `_git_hunk_use_global` (`shell/installers.sh`) do the same thing on purpose. `shell/installers.sh` may be loaded in the `wb tools` process without `shell/git.sh`, and the other way round. Change them together.
