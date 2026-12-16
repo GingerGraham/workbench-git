@@ -4,6 +4,16 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Forge CLI checks could report a CLI as the wrong one, or a version as
+  missing, at random.** Checking whether `gt` is Gitea's CLI and `fj` is
+  Forgejo's, whether a package version matches, and whether a Forgejo host
+  name is valid piped the text into `grep -q`. `grep -q` stops at its first
+  match, so the sender could be cut off and the shell reported a match that
+  was there as missing. The text is now given to `grep` directly, so the
+  answer no longer depends on timing.
+
 ## [1.5.0] - 2026-12-16
 
 ### Added
