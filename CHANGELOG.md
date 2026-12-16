@@ -4,6 +4,8 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-16
+
 ### Changed
 
 - **`git-list-projects` sizes its columns to the data.** Long noreply
