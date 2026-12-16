@@ -4,6 +4,35 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **`git-sync-projects --status` shows each project's signing format.** Each
+  project with a key gets a `signing:` line: `✓ openpgp`, or `✗` when the
+  profile has no `gpg.format` or one that doesn't match its key.
+- **`git-add-project`, `git-update-project` and `git-sync-projects` put the
+  project block back at the end of `~/.gitconfig`.** 1Password's **Edit
+  Automatically** appends its signing settings after that block, where they
+  beat every project's own key. Run `wb files settle git` after using it. See
+  `workbench-core`'s `docs/decisions-log.md` D160.
+
+### Changed
+
+- **`git-setup-identity` and the project commands accept an SSH public key
+  as the signing key.** The prompt says so. An SSH key is saved as given and
+  never sent to `gpg-resolve-signing-key`, so pressing Enter on 1Password's
+  key no longer warns that it isn't in your keyring.
+
+### Fixed
+
+- **Commits in a project failed when 1Password's commit signing was set up.**
+  1Password sets `gpg.format = ssh` in `~/.gitconfig`. A project profile set
+  the signing key but not the format, inherited `ssh`, and git handed the GPG
+  key ID to the SSH signer. Every signing key workbench-git writes now comes
+  with the `gpg.format` it needs, and `git-sync-projects` adds a missing one
+  to existing profiles without changing one you set. Signing is turned on
+  only when that format's signer is installed: `gpg` for a GPG key,
+  `ssh-keygen` (or a configured `gpg.ssh.program`) for an SSH key.
+
 ## [1.3.2] - 2026-12-15
 
 ### Fixed

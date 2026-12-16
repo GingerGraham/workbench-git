@@ -39,6 +39,8 @@ When you add a project, workbench-git writes a **profile**. That is a small git 
 [user]
 	email = you@acme.example
 	signingkey = 0xAAAA1111BBBB2222
+[gpg]
+	format = openpgp
 [commit]
 	gpgsign = true
 [tag]
@@ -139,7 +141,7 @@ git-add-project <context> <provider> <email> [signing-key] [name] [--no-cli] [--
 
 Adds a project. It creates `<projects base>/<context>/<provider>/`, the profile, the `projects.yml` entry and the `project-includes` line.
 
-- `signing-key` is a GPG key ID or fingerprint. [Commit signing](signing.md) explains what happens to it.
+- `signing-key` is a GPG key ID or fingerprint, or an SSH public key in quotes. The profile gets the `gpg.format` that matches it. [Commit signing](signing.md) explains what happens to it.
 - `name` sets `user.name` for the project. Leave it out to keep your global name. To give a name without a key, pass an empty key: `git-add-project Acme GitHub you@acme.example "" "Your Name"`.
 - `--ssh-key <path>` makes git use one SSH key in this project. See [The per-project SSH key](#the-per-project-ssh-key).
 - `--no-cli` skips the question about the forge CLI. The question is only asked when you run the command in a terminal, so scripts never see it.
@@ -197,9 +199,9 @@ git-sync-projects [--status]
 
 Makes the disk match `projects.yml`. Use it after you edit `projects.yml` by hand, move to a new machine with the same file, or fix a project that was left out because of a bad name.
 
-Without options, it creates any project folder and profile that is missing, rewires CLI contexts, and rebuilds `project-includes` and the generated `.envrc` files. It does not rewrite the identity in a profile that already exists, and it never moves your repositories.
+Without options, it creates any project folder and profile that is missing, rewires CLI contexts, and rebuilds `project-includes` and the generated `.envrc` files. It does not rewrite the identity in a profile that already exists, and it never moves your repositories. It adds one thing to an existing profile: a `gpg.format` matching its signing key, when the profile has a key and no format. Last, it puts the project block back at the end of `~/.gitconfig` if anything was appended after it.
 
-`--status` changes nothing. It shows, for each project, whether its folder, profile and SSH key file exist, and for CLI contexts whether the config directory, `.envrc` and a stored login exist.
+`--status` changes nothing. It shows, for each project, whether its folder, profile and SSH key file exist, the signing format and whether it matches the key, and for CLI contexts whether the config directory, `.envrc` and a stored login exist.
 
 ### git-projects-base
 

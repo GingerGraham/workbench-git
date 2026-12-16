@@ -232,25 +232,81 @@ gwt-cd() {
     fi
 }
 
-# _git_signing_ready — gpg is installed. When it isn't, the key is still
+# _git_signing_format <key> — the gpg.format a user.signingkey value needs
+# (workbench-core D160). git takes an SSH key as the public key text
+# ("ssh-ed25519 AAAA…", "key::…") or as a path to a key file; a GPG key ID
+# or fingerprint never contains a '/'. Everything else is OpenPGP.
+_git_signing_format() {
+    case "${1:-}" in
+        ssh-*|sk-ssh-*|sk-ecdsa-*|ecdsa-sha2-*|key::*|*/*) echo "ssh" ;;
+        *) echo "openpgp" ;;
+    esac
+}
+
+# _git_signing_ready [format] — the signer for that format is installed:
+# gpg for openpgp, ssh-keygen for ssh (git's default gpg.ssh.program; one
+# set in your config is trusted as given). When it isn't, the key is still
 # saved but signing is left off, so commits keep working.
 _git_signing_ready() {
+    if [[ "${1:-openpgp}" == "ssh" ]]; then
+        command -v ssh-keygen &>/dev/null && return 0
+        [[ -n "$(git config --get gpg.ssh.program 2>/dev/null)" ]] && return 0
+        log_warn "ssh-keygen is not installed: the signing key is saved, but commit and tag signing are left off. Install OpenSSH, then re-run this to turn signing on."
+        return 1
+    fi
     command -v gpg &>/dev/null && return 0
     log_warn "gpg is not installed: the signing key is saved, but commit and tag signing are left off. Install gnupg, then re-run this to turn signing on."
     return 1
+}
+
+# _git_write_signing <config-file-args...> -- <key>
+# Writes user.signingkey and the gpg.format that key needs, then turns on
+# commit and tag signing when the signer is installed. The format is always
+# written: without it the key inherits gpg.format from ~/.gitconfig, and a
+# global "ssh" (1Password's commit signing sets one) hands a GPG key ID to
+# the SSH signer (D160). <config-file-args> is "--global" or
+# "--file <path>".
+_git_write_signing() {
+    local -a where=()
+    while [[ $# -gt 0 && "$1" != "--" ]]; do
+        where+=("$1")
+        shift
+    done
+    shift
+    local key="${1:-}" format
+    [[ -z "${key}" ]] && return 0
+    format="$(_git_signing_format "${key}")"
+    git config "${where[@]}" user.signingkey "${key}"
+    git config "${where[@]}" gpg.format "${format}"
+    if _git_signing_ready "${format}"; then
+        git config "${where[@]}" commit.gpgsign true
+        git config "${where[@]}" tag.gpgsign true
+    fi
 }
 
 # _git_resolve_signing_key <key-id>
 # Prints the key to save. With workbench-gpg loaded, gpg-resolve-signing-key
 # (its public interface) turns a master key ID or fingerprint into its [S]
 # signing subkey, the common mistake; it fails when the key has no signing
-# subkey. Without workbench-gpg (or gpg), the key is used as given.
+# subkey. Without workbench-gpg (or gpg), and for an SSH key, the key is
+# used as given.
 _git_resolve_signing_key() {
-    if [[ -n "${1:-}" ]] && command -v gpg &>/dev/null && declare -f gpg-resolve-signing-key &>/dev/null; then
+    if [[ -n "${1:-}" && "$(_git_signing_format "$1")" == "openpgp" ]] \
+        && command -v gpg &>/dev/null && declare -f gpg-resolve-signing-key &>/dev/null; then
         gpg-resolve-signing-key "$1"
     else
         printf '%s\n' "${1:-}"
     fi
+}
+
+# _git_settle_layers — put workbench-git's project block back at the end of
+# ~/.gitconfig, after anything appended since (1Password's "Edit
+# Automatically" appends [user] signingkey and [gpg] format, which would
+# otherwise win over every project profile). Core API 1.6; quiet, and a
+# no-op where core isn't loaded.
+_git_settle_layers() {
+    command -v _wb_layers_settle &>/dev/null && _wb_layers_settle git
+    return 0
 }
 
 # Interactive setup of your git identity — the values in ~/.gitconfig only
@@ -279,7 +335,7 @@ git-setup-identity() {
     difftool="${difftool:-${cur_difftool:-vimdiff}}"
     _read_prompt "Merge tool [${cur_mergetool:-vimdiff}]: " mergetool
     mergetool="${mergetool:-${cur_mergetool:-vimdiff}}"
-    _read_prompt "Default GPG signing key${cur_key:+ [${cur_key}]} (Enter to skip): " key
+    _read_prompt "Default signing key, GPG key ID or SSH public key${cur_key:+ [${cur_key}]} (Enter to skip): " key
     key="${key:-${cur_key}}"
 
     [[ -z "${name}" || -z "${email}" ]] && { log_error "Name and email are required."; return 1; }
@@ -298,11 +354,7 @@ git-setup-identity() {
     git config --global merge.tool "${mergetool}"
 
     if [[ -n "${key}" ]]; then
-        git config --global user.signingkey "${key}"
-        if _git_signing_ready; then
-            git config --global commit.gpgsign true
-            git config --global tag.gpgsign true
-        fi
+        _git_write_signing --global -- "${key}"
     fi
 
     # A new [user] section lands at the end of ~/.gitconfig, after the
@@ -965,11 +1017,7 @@ _git_write_profile() {
     git config --file "${profile_path}" user.email "${email}"
     [[ -n "${name}" ]]        && git config --file "${profile_path}" user.name "${name}"
     if [[ -n "${signing_key}" ]]; then
-        git config --file "${profile_path}" user.signingkey "${signing_key}"
-        if _git_signing_ready; then
-            git config --file "${profile_path}" commit.gpgsign true
-            git config --file "${profile_path}" tag.gpgsign true
-        fi
+        _git_write_signing --file "${profile_path}" -- "${signing_key}"
     fi
     if [[ -n "${ssh_key}" ]]; then
         _git_write_ssh_command "${profile_path}" "${ssh_key}" || true
@@ -1527,6 +1575,7 @@ git-add-project() {
     log_info "Manifest:  updated"
 
     _git_regenerate_includes
+    _git_settle_layers
 
     log_info "Done: ${context}/${provider} → ${email}"
 
@@ -1757,11 +1806,7 @@ git-update-project() {
             --signing-key)
                 [[ -z "${2:-}" ]] && { log_error "--signing-key requires a value"; return 1; }
                 resolved_key="$(_git_resolve_signing_key "${2}")" || return 1
-                git config --file "${profile_path}" user.signingkey "${resolved_key}"
-                if _git_signing_ready; then
-                    git config --file "${profile_path}" commit.gpgsign true
-                    git config --file "${profile_path}" tag.gpgsign true
-                fi
+                _git_write_signing --file "${profile_path}" -- "${resolved_key}"
                 _git_manifest_update_field "${context}" "${provider}" signing_key "${resolved_key}"
                 log_info "Updated signing key → ${resolved_key}"
                 updated=true; shift 2 ;;
@@ -1834,7 +1879,11 @@ git-update-project() {
         esac
     done
 
-    "${updated}" || log_warn "No fields specified — nothing changed."
+    if "${updated}"; then
+        _git_settle_layers
+    else
+        log_warn "No fields specified — nothing changed."
+    fi
 }
 
 # Remove a project from config. Does NOT delete the directory or repos.
@@ -1913,7 +1962,7 @@ git-sync-projects() {
         # Declared once, outside the loop (D157).
         local i
         local ctx prov profile_name project_dir profile_path dir_s prof_s
-        local cli host cli_dir envrc_path cli_dir_s envrc_s auth_s ssh_key ssh_key_s
+        local cli host cli_dir envrc_path cli_dir_s envrc_s auth_s ssh_key ssh_key_s signing_s
         local adopt_hint candidate
         for (( i=0; i<count; i++ )); do
             ctx=$(yq   ".projects[${i}].context"  "${manifest}")
@@ -1933,6 +1982,10 @@ git-sync-projects() {
                 [[ -f "$(_git_ssh_key_expand "${ssh_key}")" ]] && ssh_key_s="✓" || ssh_key_s="✗ missing"
                 printf '  %-20s %-20s  ssh key: %-9s %s\n' "" "" "${ssh_key_s}" "${ssh_key}"
             fi
+
+            signing_s=""
+            [[ -f "${profile_path}" ]] && signing_s="$(_git_signing_status "${profile_path}")"
+            [[ -n "${signing_s}" ]] && printf '  %-20s %-20s  signing: %s\n' "" "" "${signing_s}"
 
             if [[ -n "${cli}" ]]; then
                 cli_dir="$(_git_cli_config_dir "${cli}" "${ctx}")"
@@ -1984,14 +2037,51 @@ git-sync-projects() {
         profile_path="${HOME}/.config/git/profiles/${profile_name}.inc"
 
         [[ ! -d "${project_dir}" ]] && { mkdir -p "${project_dir}"; log_info "Created: ${project_dir}"; }
-        [[ ! -f "${profile_path}" ]] && { _git_write_profile "${profile_path}" "${email}" "${key}" "${name}" "${ssh_key}"; log_info "Created: ${profile_path}"; }
+        if [[ ! -f "${profile_path}" ]]; then
+            _git_write_profile "${profile_path}" "${email}" "${key}" "${name}" "${ssh_key}"
+            log_info "Created: ${profile_path}"
+        else
+            _git_backfill_signing_format "${profile_path}"
+        fi
 
         [[ -n "${cli}" ]] && _git_wire_project_cli "${ctx}" "${prov}" "${cli}" "${host}"
     done
 
     _git_regenerate_includes
     _git_regenerate_envrc
+    _git_settle_layers
     log_info "Sync complete."
+}
+
+# _git_backfill_signing_format <profile>
+# A profile written before D160 has user.signingkey and no gpg.format, so it
+# takes the format from ~/.gitconfig. Add the one its key needs. Only adds:
+# a gpg.format already in the profile is yours and is never changed.
+_git_backfill_signing_format() {
+    local profile_path="$1" key format
+    key="$(git config --file "${profile_path}" --get user.signingkey 2>/dev/null)"
+    [[ -z "${key}" ]] && return 0
+    [[ -n "$(git config --file "${profile_path}" --get gpg.format 2>/dev/null)" ]] && return 0
+    format="$(_git_signing_format "${key}")"
+    git config --file "${profile_path}" gpg.format "${format}"
+    log_info "Set gpg.format ${format} in ${profile_path}"
+}
+
+# _git_signing_status <profile> — the signing part of git-sync-projects
+# --status: "<state> <detail>", nothing when the profile has no key.
+_git_signing_status() {
+    local profile_path="$1" key format want
+    key="$(git config --file "${profile_path}" --get user.signingkey 2>/dev/null)"
+    [[ -z "${key}" ]] && return 0
+    format="$(git config --file "${profile_path}" --get gpg.format 2>/dev/null)"
+    want="$(_git_signing_format "${key}")"
+    if [[ -z "${format}" ]]; then
+        printf '%s\n' "✗ no gpg.format (inherits ~/.gitconfig; run git-sync-projects)"
+    elif [[ "${format}" != "${want}" ]]; then
+        printf '%s\n' "✗ gpg.format ${format}, but the key looks like ${want}"
+    else
+        printf '%s\n' "✓ ${format}"
+    fi
 }
 
 # ── direnv hook for CLI contexts ──────────────────────────────────────────────
