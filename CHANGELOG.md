@@ -4,6 +4,32 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **Projects can sign with an SSH key held in 1Password or Bitwarden, from
+  an IDE too.** Give `git-add-project` or `git-update-project --signing-key`
+  an SSH public key, or `ssh` to pick one from a list. workbench-git finds
+  which agent holds the key (1Password, Bitwarden including its Flatpak, or
+  `SSH_AUTH_SOCK`) and writes the matching signer into the project's
+  profile, so signing works without `SSH_AUTH_SOCK`. `--signing-agent`
+  chooses it yourself. See `workbench-core`'s `docs/decisions-log.md` D168.
+- **`git-signing-keys`** lists the SSH keys you can sign with and where each
+  is.
+- **`git-test-sign`** signs a test message the way a commit in the current
+  folder would.
+- **`git-push-signing-key <context> <provider>`** registers the project's
+  signing key with its provider using the project's own CLI login: SSH keys
+  as signing keys with `gh` or `glab`, GPG keys through workbench-gpg.
+- **`~/.config/git/allowed_signers`** is generated for your SSH-signing
+  projects, so `git log --show-signature` can check them locally. A file
+  already there that workbench-git didn't write is left as it is.
+
+### Changed
+
+- **`git-sync-projects --status`** names each SSH project's signer and
+  whether its agent is running. `git-sync-projects` rewrites the signer from
+  `projects.yml` without asking any agent.
+
 ## [1.5.1] - 2026-12-16
 
 ### Fixed

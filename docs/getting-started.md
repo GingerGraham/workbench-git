@@ -169,14 +169,14 @@ To force a source, set `WORKBENCH_BITWARDEN_SOURCE=native` or `flatpak` in `sett
 wb tools install 1password op-cli
 ```
 
-Open 1Password, then **Settings → Developer**, and turn on **Integrate with 1Password CLI**. The SSH agent setting is on the same page. Then:
+Open 1Password, then **Settings → Developer**, and turn on **Integrate with 1Password CLI**. To sign commits with an SSH key held in 1Password (step 7, route C), also turn on **Use the SSH agent** on the same page. Then:
 
 ```sh
 op signin
 op vault list
 ```
 
-If you also turn on 1Password's commit signing (an SSH key's **Configure Commit Signing → Edit Automatically**), it appends signing settings to the end of `~/.gitconfig`. Your projects keep their own key, because each project's profile sets its key and `gpg.format`, but the profile block has to stay last in the file. Run this after 1Password edits `~/.gitconfig`:
+You don't need 1Password's own commit signing setup for workbench projects: route C in step 7 sets signing up per project. If you turn it on anyway (an SSH key's **Configure Commit Signing → Edit Automatically**), it appends signing settings to the end of `~/.gitconfig`. Your projects keep their own key, because each project's profile sets its key and `gpg.format`, but the profile block has to stay last in the file. Run this after 1Password edits `~/.gitconfig`:
 
 ```sh
 wb files settle git
@@ -206,7 +206,15 @@ If 1Password already signs your commits, the signing key in brackets is its SSH 
 
 ## 7. Get a signing key
 
-Choose one route. [One key or a key per Context](signing.md#one-key-or-a-key-per-context) explains the trade-off.
+A project signs with either a GPG key or an SSH key. Both get the **Verified** badge. Choose one route:
+
+| Route | Key | Choose it when |
+|---|---|---|
+| A | A new GPG key | You want keys that expire and can be revoked per client, or a client asks for GPG |
+| B | A GPG key you already keep in Bitwarden or 1Password | You have one |
+| C | An SSH key held in 1Password or Bitwarden | Your password manager already holds your SSH keys, or you'd rather not manage GPG at all |
+
+[GPG or SSH?](signing.md#gpg-or-ssh) compares them, and [One key or a key per Context](signing.md#one-key-or-a-key-per-context) covers how many keys to have. Teams on 1Password usually choose route C.
 
 ### Route A: a new key
 
@@ -245,7 +253,7 @@ gpg-trust <fingerprint>                # ultimate trust on your own key
 
 ### Find the signing subkey
 
-Both routes end here:
+Routes A and B end here:
 
 ```sh
 gpg-list-signing-keys you@acme.example
@@ -257,7 +265,7 @@ If you pass the master fingerprint to `git-add-project` by mistake, it resolves 
 
 ### macOS: let gpg ask for the passphrase outside a terminal
 
-gpg asks for your passphrase through pinentry. Homebrew's default pinentry draws in the terminal, so a commit from an IDE, a GUI client or a script fails with `Inappropriate ioctl for device`. On macOS, use `pinentry-mac` instead:
+Routes A and B only. gpg asks for your passphrase through pinentry. Homebrew's default pinentry draws in the terminal, so a commit from an IDE, a GUI client or a script fails with `Inappropriate ioctl for device`. On macOS, use `pinentry-mac` instead:
 
 ```sh
 wb tools install pinentry              # offers to set pinentry-mac for gpg-agent; answer Y
@@ -267,6 +275,16 @@ gpg-test-sign <signing-subkey-id>      # a macOS dialog asks for the passphrase
 Tick **Save in Keychain** in the dialog and gpg won't ask again on this Mac. That also means any program running as you can sign without asking, so leave it unticked if you'd rather be asked each time the agent's cache runs out.
 
 If you said no to the offer, run `gpg-agent-pinentry "$(command -v pinentry-mac)"` later. On a Linux desktop the same applies to signing from an IDE: see [Signing from an IDE or GUI client](https://github.com/GingerGraham/workbench-gpg/blob/main/docs/troubleshooting.md#signing-from-an-ide-or-gui-client).
+
+### Route C: an SSH key in your password manager
+
+Turn on the app's SSH agent: in 1Password, **Settings → Developer → Use the SSH agent** (step 5); in Bitwarden's desktop app, **Settings → Enable SSH agent**. Create or import the key in the app if it isn't there yet. Then list what workbench-git can see:
+
+```sh
+git-signing-keys
+```
+
+Each key shows where it was found (1Password, Bitwarden, the agent `SSH_AUTH_SOCK` points at, or a file in `~/.ssh`) and its full text. You pick it in step 9. There is no passphrase to set up and no pinentry: the password manager asks instead.
 
 ## 8. Get an SSH key
 
@@ -305,6 +323,7 @@ Edit that file to send the provider's host to your Bitwarden or 1Password agent,
 git-add-project Acme GitHub you@acme.example 0xABCD1234EF567890 --ssh-key "~/.ssh/id_ed25519_acme"
 ```
 
+- With route C, put `ssh` where the signing key goes: `git-add-project Acme GitHub you@acme.example ssh --ssh-key ...`. It shows the list from `git-signing-keys` and asks which key to use. It then finds which agent holds the key and prints it, for example `Signing through Bitwarden`.
 - Quote `~/` in `--ssh-key` so your shell does not expand it.
 - Add a display name after the key if it differs from your global one: `... 0xABCD1234EF567890 "Your Name" --ssh-key ...`.
 - In a terminal it asks `Configure the gh CLI for Acme/GitHub? [Y/n]`. Press Enter, then Enter again for the default host, unless the provider is self-hosted (GitHub Enterprise, your own GitLab).
@@ -345,17 +364,21 @@ cd ~ && gh auth status                 # your default login, or none
 
 ## 11. Publish the signing key
 
-Commits show **Verified** only once the provider has your public key. Run this inside the project folder, so it uses your Acme `gh` login:
+Commits show **Verified** only once the provider has your public key as a signing key. `gh`'s default login can't add one, so give it the permission first. Run this inside the project folder, so it changes your Acme login:
 
 ```sh
 cd ~/Projects/Acme/GitHub
-gh auth refresh -s write:gpg_key       # once: gh's default login can't add GPG keys
-gpg-push-github                        # pick the [S] subkey from the list
+gh auth refresh -s write:gpg_key               # routes A and B
+gh auth refresh -s admin:ssh_signing_key       # route C
 ```
 
-`gpg-push-github` uses whichever `gh` login is active where you run it, and prints the account name before it uploads. It lists your signing subkeys, asks for a title to show on GitHub, and uploads the public key. To skip the list, pass the subkey's long ID exactly as `gpg-list-signing-keys` prints it. A master key ID or a fingerprint is refused.
+Then, from anywhere:
 
-For GitLab use `gpg-push-gitlab`; for others, see [Publishing keys](https://github.com/GingerGraham/workbench-gpg/blob/main/docs/publishing.md).
+```sh
+git-push-signing-key Acme GitHub
+```
+
+It uses the project's `gh` login and the project's key, whichever kind it is. An SSH key is added as a **signing** key; GitHub keeps those apart from the keys you push with, so a key you push with is added again. A GPG key goes through workbench-gpg's `gpg-push-github`, which prints the account name and asks for a title. With GitLab it uses `glab` the same way. For other providers it prints the key and where to paste it. [Publishing the key](signing.md#publishing-the-key) has the details, and [Publishing keys](https://github.com/GingerGraham/workbench-gpg/blob/main/docs/publishing.md) covers keyservers for GPG keys.
 
 ## 12. Clone and prove it
 
@@ -368,10 +391,14 @@ git config user.email                  # you@acme.example
 git config --show-origin user.signingkey
 # file:/home/you/.config/git/profiles/acme-github.inc   0xABCD1234EF567890
 
+git-test-sign                          # signs a test message the way a commit here would
 git commit --allow-empty -m "Check setup"
-git log --show-signature -1            # Good signature from "... <you@acme.example>"
+git log --show-signature -1            # GPG: Good signature from "... <you@acme.example>"
+                                       # SSH: Good "git" signature for you@acme.example
 git push
 ```
+
+With route C the password manager's app asks to unlock, or to approve the signature, depending on its settings. Run `git-test-sign` once from your IDE's terminal or a commit from the IDE too, to see that it works there as well.
 
 On GitHub the commit shows **Verified**. With an SSH remote, a successful push also proves the per-project key, because git uses the SSH command from the project's profile.
 
@@ -381,7 +408,7 @@ Always clone into the project folder. A repository cloned anywhere else uses you
 
 The machine is set up. For each new Context, repeat:
 
-1. Step 7: a new key or an extra UID on an existing one.
+1. Step 7: a new key, an extra UID on an existing one, or an SSH key from your password manager.
 2. Step 8: an SSH key or an agent route.
 3. Step 9: `git-add-project`.
 4. Steps 10 to 12: log in inside the folder, publish the key, clone and check.
@@ -426,6 +453,8 @@ gpg-trust <fingerprint>
 gpg-list-signing-keys you@acme.example
 gpg-agent-pinentry "$(command -v pinentry-mac)"   # macOS only, if you didn't accept the offer
 gpg-test-sign <signing-subkey-id>
+# ...or an SSH key in your password manager (turn on the app's SSH agent first)
+git-signing-keys
 
 # 8. SSH key
 ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_acme -C "you@acme.example"
@@ -433,16 +462,18 @@ ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_acme -C "you@acme.example"
 
 # 9. Project
 git-add-project Acme GitHub you@acme.example <signing-subkey-id> --ssh-key "~/.ssh/id_ed25519_acme"
+# or, with an SSH signing key: ... you@acme.example ssh --ssh-key ...
 
 # 10. CLI login
 cd ~/Projects/Acme/GitHub && gh auth login
 
 # 11. Publish the key
-gh auth refresh -s write:gpg_key
-gpg-push-github                                # pick the [S] subkey
+gh auth refresh -s write:gpg_key               # GPG key; for an SSH key: -s admin:ssh_signing_key
+git-push-signing-key Acme GitHub
 
 # 12. Prove it
 gh repo clone acme/billing-service && cd billing-service
+git-test-sign
 git commit --allow-empty -m "Check setup" && git log --show-signature -1
 ```
 
@@ -460,7 +491,10 @@ git commit --allow-empty -m "Check setup" && git log --show-signature -1
 | `gpg: signing failed: No pinentry` | `wb tools install pinentry`. |
 | `gpg: signing failed: No secret key` on commit | The project has the master key ID and the master was removed. Run `gpg-list-signing-keys` and `git-update-project Acme GitHub --signing-key <subkey-id>`. |
 | `gpg-push-github`: "not found among local signing keys" | You passed a master key ID or a fingerprint, or the key is not in your secret keyring. Run `gpg-list-signing-keys`, or run `gpg-push-github` with no argument and pick from the list. |
-| Commit shows **Unverified** on GitHub | The key isn't published to the account that pushed (step 11), or the commit email isn't a UID on the key. Check `gpg --list-keys <fingerprint>`. |
+| Commit shows **Unverified** on GitHub | The key isn't published to the account that pushed (step 11), or the commit email isn't a UID on the key. Check `gpg --list-keys <fingerprint>`. For an SSH key, it must be added as a **signing** key, not only for logging in: run `git-push-signing-key Acme GitHub`. |
+| SSH key: commits fail with `Couldn't get agent socket?` or `failed to write commit object` | The agent holding the key isn't reachable. `git-sync-projects --status` shows each project's signer and whether its agent is running. Start the password manager's app and unlock it. If the signer says "not chosen", run `git-update-project Acme GitHub --signing-agent auto`. `git-test-sign` checks it again. |
+| SSH key: the password manager's window appears when you commit from the IDE | That's expected: the app asks before each signature, or after it locks, depending on its settings. In Bitwarden that is **Ask for authorization when using SSH agent**. |
+| `git-add-project ... ssh` says the agent "lists no keys" | The password manager's app is running but hasn't loaded your keys. Unlock it, then `git-update-project Acme GitHub --signing-agent auto`. |
 | `bw: command not found` after installing it | Open a new terminal. With nvm, `bw` lives in the default Node's `bin`, which is added at shell start. |
 | `ssh -T` greets a different account | Another key in your agent was offered first. The `--ssh-key` profile sets `IdentitiesOnly=yes` for git; for a manual test, pass `-o IdentitiesOnly=yes` as in step 8. |
 | A repo uses your global email | It is outside the project folder. Move it under `~/Projects/<Context>/<Provider>/`. |

@@ -136,12 +136,14 @@ The projects base may contain spaces. It may not contain control characters, quo
 ### git-add-project
 
 ```sh
-git-add-project <context> <provider> <email> [signing-key] [name] [--no-cli] [--ssh-key <path>]
+git-add-project <context> <provider> <email> [signing-key|ssh] [name] [--no-cli] [--ssh-key <path>]
+                [--signing-agent <auto|1password|bitwarden|default|socket>]
 ```
 
 Adds a project. It creates `<projects base>/<context>/<provider>/`, the profile, the `projects.yml` entry and the `project-includes` line.
 
-- `signing-key` is a GPG key ID or fingerprint, or an SSH public key in quotes. The profile gets the `gpg.format` that matches it. [Commit signing](signing.md) explains what happens to it.
+- `signing-key` is a GPG key ID or fingerprint, or an SSH public key in quotes. The profile gets the `gpg.format` that matches it. `ssh` instead of a key lists the SSH keys you have (in 1Password, Bitwarden, your SSH agent and `~/.ssh`) and asks which to use; it needs a terminal. [Commit signing](signing.md) explains what happens to the key.
+- `--signing-agent` chooses which SSH agent signs with an SSH key. The default, `auto`, finds the agent that holds it. [SSH signing](signing.md#ssh-signing) lists the values.
 - `name` sets `user.name` for the project. Leave it out to keep your global name. To give a name without a key, pass an empty key: `git-add-project Acme GitHub you@acme.example "" "Your Name"`.
 - `--ssh-key <path>` makes git use one SSH key in this project. See [The per-project SSH key](#the-per-project-ssh-key).
 - `--no-cli` skips the question about the forge CLI. The question is only asked when you run the command in a terminal, so scripts never see it.
@@ -152,13 +154,14 @@ If the project already exists, nothing changes and the command tells you to use 
 git-add-project Acme GitHub you@acme.example 0xAAAA1111BBBB2222
 git-add-project Acme GitHub you@acme.example 0xAAAA1111BBBB2222 "Your Name" --no-cli
 git-add-project Acme GitHub you@acme.example --ssh-key "~/.ssh/id_ed25519_acme"
+git-add-project Acme GitHub you@acme.example ssh                 # pick an SSH signing key
 ```
 
 ### git-update-project
 
 ```sh
-git-update-project <context> <provider> [--email <e>] [--signing-key <k>] [--name <n>]
-                   [--ssh-key <path|none>] [--cli <gh|glab|gt|fj|none>] [--cli-host <hostname>]
+git-update-project <context> <provider> [--email <e>] [--signing-key <k|ssh>] [--signing-agent <a>]
+                   [--name <n>] [--ssh-key <path|none>] [--cli <gh|glab|gt|fj|none>] [--cli-host <hostname>]
 ```
 
 Changes one or more fields of an existing project. It updates the profile and `projects.yml` together. If the profile file has gone missing, it is recreated from `projects.yml` first.
@@ -166,8 +169,11 @@ Changes one or more fields of an existing project. It updates the profile and `p
 ```sh
 git-update-project Acme GitHub --email you@acme.example --name "Your Name"
 git-update-project Acme GitHub --signing-key 0xAAAA1111BBBB2222
+git-update-project Acme GitHub --signing-agent auto              # find the SSH key's agent again
 git-update-project Acme GitHub --ssh-key none
 ```
+
+`--signing-agent` on its own changes only which agent signs with the project's SSH key. With `--signing-key` and an SSH key, it applies to the new key; without it, the new key's agent is found with `auto`.
 
 `--cli` and `--cli-host` are explained in [CLI contexts](cli-contexts.md).
 
@@ -211,9 +217,9 @@ git-sync-projects [--status]
 
 Makes the disk match `projects.yml`. Use it after you edit `projects.yml` by hand, move to a new machine with the same file, or fix a project that was left out because of a bad name.
 
-Without options, it creates any project folder and profile that is missing, rewires CLI contexts (including each credential helper), and rebuilds `project-includes` and the generated `.envrc` files. It does not rewrite the identity in a profile that already exists, and it never moves your repositories. It adds one thing to an existing profile: a `gpg.format` matching its signing key, when the profile has a key and no format. Last, it puts the project block back at the end of `~/.gitconfig` if anything was appended after it.
+Without options, it creates any project folder and profile that is missing, rewires CLI contexts (including each credential helper), and rebuilds `project-includes` and the generated `.envrc` files. It does not rewrite the identity in a profile that already exists, and it never moves your repositories. It changes two things in an existing profile: it adds a `gpg.format` matching its signing key, when the profile has a key and no format; and for an SSH key with a recorded `signing_agent`, it rewrites the signer lines from that record, without asking any agent. Last, it puts the project block back at the end of `~/.gitconfig` if anything was appended after it.
 
-`--status` changes nothing. It shows, for each project, whether its folder, profile and SSH key file exist, the signing format and whether it matches the key, and for CLI contexts whether the config directory, `.envrc` and a stored login exist.
+`--status` changes nothing. It shows, for each project, whether its folder, profile and SSH key file exist, the signing format and whether it matches the key, for an SSH key which agent signs and whether it is running, and for CLI contexts whether the config directory, `.envrc` and a stored login exist.
 
 ### git-projects-base
 
@@ -239,9 +245,16 @@ projects:
     name: Your Name
     signing_key: 0xAAAA1111BBBB2222
     ssh_key: ~/.ssh/id_ed25519_acme
+  - context: Corp
+    provider: GitLab
+    email: you@corp.example
+    signing_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... Corp signing
+    signing_agent: bitwarden
     cli: gh
     cli_host: github.acme.example
 ```
+
+`signing_agent` records which SSH agent signs with an SSH `signing_key`: `1password`, `bitwarden`, `default`, or a socket path. The commands fill it in. If you add an SSH key by hand, leave it out and run `git-update-project <context> <provider> --signing-agent auto` after the sync.
 
 After an edit, run `git-sync-projects` to apply it. A change to an email, name or key in `projects.yml` does not rewrite a profile that exists, so use `git-update-project` for those. Edit `projects.yml` to add projects, to change `projects_base`, or to record a project you made on another machine.
 
@@ -294,8 +307,9 @@ A per-project key is one way to keep identities apart. The other is to send host
 |---|---|---|
 | `~/.config/git/projects.yml` | You, and the commands above | Created by the first `git-add-project`. Never overwritten. |
 | `~/.config/git/project-includes` | workbench-git | Rebuilt on every change. Don't edit it. Missing until the first project. |
-| `~/.config/git/profiles/<context>-<provider>.inc` | workbench-git creates it, you may edit it | Not overwritten by `git-add-project` or `git-sync-projects`. Deleted by `git-remove-project`. |
+| `~/.config/git/profiles/<context>-<provider>.inc` | workbench-git creates it, you may edit it | Not overwritten by `git-add-project` or `git-sync-projects`. `git-sync-projects` adds a missing `gpg.format` and rewrites an SSH key's signer lines. Deleted by `git-remove-project`. |
 | `~/.config/git/profiles/local.inc` | You | Optional. Never touched. |
+| `~/.config/git/allowed_signers` | workbench-git | The SSH signing keys of your projects, for `git log --show-signature`. Rebuilt on every change; edits are lost. Removed when no project signs with an SSH key. A file you already had there is left alone, with a warning. |
 | `<projects base>/<context>/<provider>/` | You | Created empty. Never deleted. |
 
 To stop using one project, run `git-remove-project`. To stop using workbench-git's project identities altogether, remove the module with `wb remove git`. Your `~/.gitconfig` stays yours: workbench-git adds two marked blocks to it, and [Your config files](https://github.com/GingerGraham/workbench-core/blob/main/docs/guide/config-files.md) explains how to put it back as it was.

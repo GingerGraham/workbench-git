@@ -42,6 +42,12 @@ deploy:
   - src: files/shims/fj
     dest: ~/.local/share/workbench/modules/git/files/shims/fj
     mode: link
+  # SSH signing through an agent other than SSH_AUTH_SOCK's: the
+  # gpg.ssh.program a project profile names (see "SSH signing" in
+  # shell/git.sh). `mode: link` for the executable bit, like the fj shim.
+  - src: files/bin/wb-ssh-sign
+    dest: ~/.local/share/workbench/modules/git/files/bin/wb-ssh-sign
+    mode: link
 
 register:
   shell:

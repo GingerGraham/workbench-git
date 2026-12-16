@@ -1,0 +1,21 @@
+#!/bin/sh
+# wb-ssh-sign — workbench-git
+#
+# git's gpg.ssh.program for a project whose SSH signing key is held by an
+# agent other than the one SSH_AUTH_SOCK names (Bitwarden's, or any socket
+# given with --signing-agent). git runs gpg.ssh.program directly, without a
+# shell, so it can't carry SSH_AUTH_SOCK itself; the project's profile sets
+# workbench.sshSigningAgent instead, and this reads it from the repository
+# git is signing or verifying in, points SSH_AUTH_SOCK at it and runs
+# ssh-keygen with git's arguments unchanged.
+#
+# Deployed by workbench.yml (mode: link) to
+# ~/.local/share/workbench/modules/git/files/bin/wb-ssh-sign. Not on PATH.
+# POSIX sh: it runs under /bin/sh on every platform.
+
+sock="$(git config --get workbench.sshSigningAgent 2>/dev/null)"
+if [ -n "${sock}" ]; then
+    SSH_AUTH_SOCK="${sock}"
+    export SSH_AUTH_SOCK
+fi
+exec ssh-keygen "$@"

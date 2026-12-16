@@ -243,12 +243,19 @@ _git_signing_format() {
     esac
 }
 
-# _git_signing_ready [format] — the signer for that format is installed:
-# gpg for openpgp, ssh-keygen for ssh (git's default gpg.ssh.program; one
-# set in your config is trusted as given). When it isn't, the key is still
-# saved but signing is left off, so commits keep working.
+# _git_signing_ready [format] [signing-agent] — the signer for that format
+# is installed: gpg for openpgp; for ssh, op-ssh-sign when the agent is
+# 1password, otherwise ssh-keygen (git's default gpg.ssh.program, and what
+# workbench-git's wrapper runs; one set in your config is trusted as given).
+# When it isn't, the key is still saved but signing is left off, so commits
+# keep working.
 _git_signing_ready() {
     if [[ "${1:-openpgp}" == "ssh" ]]; then
+        if [[ "${2:-}" == "1password" ]]; then
+            [[ -x "$(_git_op_ssh_sign_path)" ]] && return 0
+            log_warn "1Password's op-ssh-sign is not at $(_git_op_ssh_sign_path): the signing key is saved, but commit and tag signing are left off. Install the 1Password app, or set WORKBENCH_GIT_OP_SSH_SIGN to where op-ssh-sign is, then re-run this."
+            return 1
+        fi
         command -v ssh-keygen &>/dev/null && return 0
         [[ -n "$(git config --get gpg.ssh.program 2>/dev/null)" ]] && return 0
         log_warn "ssh-keygen is not installed: the signing key is saved, but commit and tag signing are left off. Install OpenSSH, then re-run this to turn signing on."
@@ -259,13 +266,14 @@ _git_signing_ready() {
     return 1
 }
 
-# _git_write_signing <config-file-args...> -- <key>
+# _git_write_signing <config-file-args...> -- <key> [signing-agent]
 # Writes user.signingkey and the gpg.format that key needs, then turns on
 # commit and tag signing when the signer is installed. The format is always
 # written: without it the key inherits gpg.format from ~/.gitconfig, and a
 # global "ssh" (1Password's commit signing sets one) hands a GPG key ID to
-# the SSH signer (D160). <config-file-args> is "--global" or
-# "--file <path>".
+# the SSH signer (D160). For an SSH key the signer for [signing-agent] is
+# written too, see "SSH signing" below (D168). <config-file-args> is
+# "--global" or "--file <path>".
 _git_write_signing() {
     local -a where=()
     while [[ $# -gt 0 && "$1" != "--" ]]; do
@@ -273,12 +281,21 @@ _git_write_signing() {
         shift
     done
     shift
-    local key="${1:-}" format
+    local key="${1:-}" agent="${2:-}" format
     [[ -z "${key}" ]] && return 0
     format="$(_git_signing_format "${key}")"
     git config "${where[@]}" user.signingkey "${key}"
     git config "${where[@]}" gpg.format "${format}"
-    if _git_signing_ready "${format}"; then
+    if [[ "${format}" == "ssh" ]]; then
+        _git_write_ssh_signer "${where[@]}" -- "${agent}"
+    elif [[ "${where[*]}" != "--global" ]]; then
+        # A profile that moves from an SSH key to a GPG key keeps no SSH
+        # signer settings behind.
+        git config "${where[@]}" --unset-all gpg.ssh.program 2>/dev/null || true
+        git config "${where[@]}" --unset-all workbench.sshSigningAgent 2>/dev/null || true
+        git config "${where[@]}" --unset-all gpg.ssh.allowedSignersFile 2>/dev/null || true
+    fi
+    if _git_signing_ready "${format}" "${agent}"; then
         git config "${where[@]}" commit.gpgsign true
         git config "${where[@]}" tag.gpgsign true
     fi
@@ -307,6 +324,618 @@ _git_resolve_signing_key() {
 _git_settle_layers() {
     command -v _wb_layers_settle &>/dev/null && _wb_layers_settle git
     return 0
+}
+
+# ── SSH signing (D168) ────────────────────────────────────────────────────────
+#
+# git signs with an SSH key through gpg.ssh.program (ssh-keygen by default),
+# which finds the private key in the agent SSH_AUTH_SOCK names. Password
+# managers run their own agents on their own sockets, and workbench-ssh routes
+# hosts to them with IdentityAgent, which `ssh-keygen -Y sign` doesn't read;
+# an IDE may have no SSH_AUTH_SOCK at all. So each project profile names its
+# signer:
+#
+#   signing_agent   profile gets
+#   1password       gpg.ssh.program = op-ssh-sign (1Password's own helper)
+#   bitwarden       gpg.ssh.program = wb-ssh-sign, workbench.sshSigningAgent = <socket>
+#   /abs/socket     gpg.ssh.program = wb-ssh-sign, workbench.sshSigningAgent = <socket>
+#   default         nothing: ssh-keygen with SSH_AUTH_SOCK, or a key file
+#
+# wb-ssh-sign (files/bin/) reads workbench.sshSigningAgent from git config,
+# sets SSH_AUTH_SOCK and runs ssh-keygen. git runs gpg.ssh.program without a
+# shell, so the socket can't be set on the command the way D161 does for
+# credential helpers. `auto` is resolved once, when a key is added or
+# changed, and stored in projects.yml as signing_agent; git-sync-projects
+# rewrites profiles from that and never asks an agent anything.
+
+# ── SSH signing agents ──
+# Known agents and where their sockets are. Paths with spaces are fine: every
+# caller reads these one per line.
+
+_git_ssh_agent_list() { echo "1password bitwarden"; }
+
+# _git_ssh_agent_label <agent> — the name used in messages.
+_git_ssh_agent_label() {
+    case "${1:-}" in
+        1password) echo "1Password" ;;
+        bitwarden) echo "Bitwarden" ;;
+        default)   echo "SSH_AUTH_SOCK" ;;
+        *)         echo "${1:-}" ;;
+    esac
+}
+
+# _git_ssh_agent_sockets <agent> — candidate socket paths, most likely first.
+_git_ssh_agent_sockets() {
+    local os; os="$(uname -s)"
+    case "${1:-}" in
+        1password)
+            if [[ "${os}" == "Darwin" ]]; then
+                printf '%s\n' "${HOME}/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
+            fi
+            printf '%s\n' "${HOME}/.1password/agent.sock" ;;
+        bitwarden)
+            if [[ "${os}" == "Darwin" ]]; then
+                printf '%s\n' "${HOME}/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock"
+            fi
+            # Native app, then the Flathub Flatpak. The Flatpak's other
+            # socket, cache/com.bitwarden.desktop/s.bw, is not an SSH agent.
+            printf '%s\n' "${HOME}/.bitwarden-ssh-agent.sock"
+            printf '%s\n' "${HOME}/.var/app/com.bitwarden.desktop/data/.bitwarden-ssh-agent.sock" ;;
+    esac
+    return 0
+}
+
+# _git_ssh_agent_socket <agent> — the first candidate that exists as a
+# socket, else the first candidate. Checks the file only; asks nothing.
+_git_ssh_agent_socket() {
+    local candidates sock first=""
+    candidates="$(_git_ssh_agent_sockets "$1")"
+    while IFS= read -r sock; do
+        [[ -z "${sock}" ]] && continue
+        [[ -z "${first}" ]] && first="${sock}"
+        if [[ -S "${sock}" ]]; then
+            printf '%s\n' "${sock}"
+            return 0
+        fi
+    done <<< "${candidates}"
+    [[ -n "${first}" ]] && printf '%s\n' "${first}"
+    return 0
+}
+
+# _git_op_ssh_sign_path — where 1Password's op-ssh-sign is.
+# WORKBENCH_GIT_OP_SSH_SIGN overrides it, for an install elsewhere.
+_git_op_ssh_sign_path() {
+    if [[ -n "${WORKBENCH_GIT_OP_SSH_SIGN:-}" ]]; then
+        printf '%s\n' "${WORKBENCH_GIT_OP_SSH_SIGN}"
+    elif [[ "$(uname -s)" == "Darwin" ]]; then
+        echo "/Applications/1Password.app/Contents/MacOS/op-ssh-sign"
+    else
+        echo "/opt/1Password/op-ssh-sign"
+    fi
+}
+
+# ── end SSH signing agents ──
+
+# _git_ssh_sign_wrapper — wb-ssh-sign, deployed by this module's manifest.
+_git_ssh_sign_wrapper() {
+    echo "${HOME}/.local/share/workbench/modules/git/files/bin/wb-ssh-sign"
+}
+
+# _git_allowed_signers_file — generated from projects.yml for local
+# verification (git log --show-signature). Each SSH project's profile points
+# gpg.ssh.allowedSignersFile at it; the global setting is never touched.
+_git_allowed_signers_file() {
+    echo "${HOME}/.config/git/allowed_signers"
+}
+
+# _git_ssh_key_line <key> — the public key line ("type base64 [comment]") for
+# a user.signingkey value: key text, "key::<text>", or a path to a key file
+# (a private key's ".pub" next to it is used). Fails when there is none.
+_git_ssh_key_line() {
+    local key="${1:-}" file line
+    # Key text first: its base64 can contain '/', which would otherwise read
+    # as a path.
+    case "${key}" in
+        key::*) key="${key#key::}" ;;
+        ssh-*|sk-ssh-*|sk-ecdsa-*|ecdsa-sha2-*) ;;
+        */*)
+            file="$(_git_ssh_key_expand "${key}")"
+            if [[ -f "${file}" ]]; then
+                line="$(head -n 1 "${file}" 2>/dev/null)"
+                case "${line}" in
+                    -----BEGIN*) line="" ;;
+                esac
+            fi
+            if [[ -z "${line}" && -f "${file}.pub" ]]; then
+                line="$(head -n 1 "${file}.pub" 2>/dev/null)"
+            fi
+            [[ -z "${line}" ]] && return 1
+            key="${line}" ;;
+    esac
+    case "${key}" in
+        ssh-*|sk-ssh-*|sk-ecdsa-*|ecdsa-sha2-*) printf '%s\n' "${key}" ;;
+        *) return 1 ;;
+    esac
+}
+
+# _git_ssh_key_blob <key> — "type base64", the part that identifies a key.
+_git_ssh_key_blob() {
+    local line
+    line="$(_git_ssh_key_line "$1")" || return 1
+    awk '{ print $1 " " $2; exit }' <<< "${line}"
+}
+
+# _git_ssh_agent_keys <socket> — the agent's public keys, one per line.
+# Returns 0 with keys, 1 when the agent answers with none, 2 when nothing
+# answers on that socket.
+_git_ssh_agent_keys() {
+    local sock="$1" out rc
+    [[ -S "${sock}" ]] || return 2
+    command -v ssh-add &>/dev/null || return 2
+    out="$(SSH_AUTH_SOCK="${sock}" ssh-add -L 2>/dev/null)"; rc=$?
+    case "${rc}" in
+        0) printf '%s\n' "${out}"; return 0 ;;
+        1) return 1 ;;
+        *) return 2 ;;
+    esac
+}
+
+# _git_ssh_keys_have_blob <keys> <blob> — the agent's list holds the key.
+_git_ssh_keys_have_blob() {
+    local t b
+    t="${2%% *}"
+    b="${2#* }"
+    awk -v t="${t}" -v b="${b}" '$1 == t && $2 == b { f = 1 } END { exit !f }' <<< "${1}"
+}
+
+# _git_ssh_signer_resolve <key> <requested>
+# Prints the signing_agent to store: 1password, bitwarden, default, or an
+# absolute socket path. <requested> is auto (or empty), or one of those.
+# auto asks each known agent for its key list (ssh-add -L, which shows no
+# prompt for Bitwarden even when locked), in this order: 1Password (only
+# when op-ssh-sign is installed), Bitwarden, then SSH_AUTH_SOCK. Messages
+# go to stderr; stdout is the value.
+_git_ssh_signer_resolve() {
+    local key="$1" requested="${2:-auto}"
+    case "${requested}" in
+        1password)
+            [[ -x "$(_git_op_ssh_sign_path)" ]] \
+                || log_warn "1Password's op-ssh-sign is not at $(_git_op_ssh_sign_path) yet; signing stays off until it is." >&2
+            echo "1password"; return 0 ;;
+        bitwarden|default)
+            echo "${requested}"; return 0 ;;
+        /*)
+            case "${requested}" in
+                *$'\n'*) log_error "--signing-agent must be one line" >&2; return 1 ;;
+            esac
+            [[ -S "${requested}" ]] || log_warn "No agent is listening on ${requested} right now. Saved anyway; start the agent before signing." >&2
+            printf '%s\n' "${requested}"; return 0 ;;
+        auto|"") ;;
+        *)
+            log_error "--signing-agent must be auto, 1password, bitwarden, default, or an absolute socket path (got '${requested}')" >&2
+            return 1 ;;
+    esac
+
+    local blob
+    if ! blob="$(_git_ssh_key_blob "${key}")"; then
+        log_warn "Couldn't read the public key from '${key}', so its agent wasn't looked for. git will sign with ssh-keygen and SSH_AUTH_SOCK." >&2
+        echo "default"; return 0
+    fi
+
+    local agent sock keys rc empty=""
+    for agent in $(_git_ssh_agent_list); do
+        if [[ "${agent}" == "1password" && ! -x "$(_git_op_ssh_sign_path)" ]]; then
+            continue
+        fi
+        sock="$(_git_ssh_agent_socket "${agent}")"
+        [[ -S "${sock}" ]] || continue
+        log_info "Looking for the key in $(_git_ssh_agent_label "${agent}")'s SSH agent..." >&2
+        keys="$(_git_ssh_agent_keys "${sock}")"; rc=$?
+        if [[ "${rc}" -eq 0 ]] && _git_ssh_keys_have_blob "${keys}" "${blob}"; then
+            log_info "Signing through $(_git_ssh_agent_label "${agent}")" >&2
+            echo "${agent}"; return 0
+        fi
+        [[ "${rc}" -eq 1 ]] && empty="${empty:+${empty}, }$(_git_ssh_agent_label "${agent}")"
+    done
+
+    if [[ -n "${SSH_AUTH_SOCK:-}" ]]; then
+        keys="$(_git_ssh_agent_keys "${SSH_AUTH_SOCK}")"; rc=$?
+        if [[ "${rc}" -eq 0 ]] && _git_ssh_keys_have_blob "${keys}" "${blob}"; then
+            log_info "Signing through the agent SSH_AUTH_SOCK names" >&2
+            echo "default"; return 0
+        fi
+    fi
+
+    if [[ -n "${empty}" ]]; then
+        log_warn "${empty}: the SSH agent is running but lists no keys. Unlock the app once, then run this again with --signing-agent auto." >&2
+    else
+        log_warn "The key isn't in any SSH agent workbench-git knows (1Password, Bitwarden, SSH_AUTH_SOCK). git will sign with ssh-keygen and SSH_AUTH_SOCK. If another agent holds it, pass --signing-agent <socket path>." >&2
+    fi
+    echo "default"
+}
+
+# _git_write_ssh_signer <config-file-args...> -- <signing-agent>
+# Writes the signer for an SSH key: see the table at the top of this section.
+# In a profile it replaces whatever signer was there and points
+# gpg.ssh.allowedSignersFile at the generated file. Globally it writes only
+# when no gpg.ssh.program is set: one there (1Password's "Edit
+# Automatically" writes one) is the user's.
+_git_write_ssh_signer() {
+    local -a where=()
+    while [[ $# -gt 0 && "$1" != "--" ]]; do
+        where+=("$1")
+        shift
+    done
+    shift
+    local agent="${1:-}" sock="" program=""
+
+    if [[ "${where[*]}" == "--global" ]]; then
+        if [[ -n "$(git config --global --get gpg.ssh.program 2>/dev/null)" ]]; then
+            log_info "Kept your global gpg.ssh.program: $(git config --global --get gpg.ssh.program)"
+            return 0
+        fi
+    else
+        git config "${where[@]}" --unset-all gpg.ssh.program 2>/dev/null || true
+        git config "${where[@]}" --unset-all workbench.sshSigningAgent 2>/dev/null || true
+        git config "${where[@]}" gpg.ssh.allowedSignersFile "$(_git_allowed_signers_file)"
+    fi
+
+    case "${agent}" in
+        1password) program="$(_git_op_ssh_sign_path)" ;;
+        bitwarden) sock="$(_git_ssh_agent_socket bitwarden)" ;;
+        /*)        sock="${agent}" ;;
+    esac
+    [[ -n "${sock}" ]] && program="$(_git_ssh_sign_wrapper)"
+
+    [[ -n "${program}" ]] && git config "${where[@]}" gpg.ssh.program "${program}"
+    [[ -n "${sock}" ]] && git config "${where[@]}" workbench.sshSigningAgent "${sock}"
+    return 0
+}
+
+# _git_regenerate_allowed_signers — one line per SSH-signing project:
+#   <email> namespaces="git" <type> <base64>
+# Rebuilt whole every time, and removed when no project signs with SSH. Both
+# only when it is the file workbench-git wrote (first line is its header): a
+# non-empty file without it is the user's, and is left alone with a warning.
+_git_regenerate_allowed_signers() {
+    local manifest file tmp count
+    manifest="$(_git_manifest)"
+    file="$(_git_allowed_signers_file)"
+    [[ -f "${manifest}" ]] || return 0
+    count=$(yq '.projects | length' "${manifest}")
+    tmp="$(mktemp)" || return 1
+    printf '# Generated by workbench-git from ~/.config/git/projects.yml — edits are overwritten.\n' > "${tmp}"
+
+    local i key email blob written=0
+    for (( i=0; i<count; i++ )); do
+        key=$(yq   ".projects[${i}].signing_key // \"\"" "${manifest}")
+        email=$(yq ".projects[${i}].email // \"\""       "${manifest}")
+        [[ -z "${key}" || -z "${email}" ]] && continue
+        [[ "$(_git_signing_format "${key}")" == "ssh" ]] || continue
+        blob="$(_git_ssh_key_blob "${key}")" || continue
+        printf '%s namespaces="git" %s\n' "${email}" "${blob}" >> "${tmp}"
+        written=$((written + 1))
+    done
+
+    if [[ -s "${file}" && "$(head -n 1 "${file}")" != "# Generated by workbench-git"* ]]; then
+        command rm -f "${tmp}"
+        [[ "${written}" -eq 0 ]] \
+            || log_warn "${file} wasn't written by workbench-git, so it is left as it is and your projects' SSH keys aren't in it: git log --show-signature may not verify them. Move it aside and run git-sync-projects to have workbench-git write it."
+        return 0
+    fi
+    if [[ "${written}" -eq 0 ]]; then
+        command rm -f "${tmp}" "${file}"
+        return 0
+    fi
+    mkdir -p "$(dirname "${file}")" || { command rm -f "${tmp}"; return 1; }
+    command mv "${tmp}" "${file}"
+}
+
+# _git_ssh_keys_collect — every SSH public key workbench-git can see, one per
+# line as "<source>\t<key line>", first sighting of each key only: 1Password
+# (when op-ssh-sign is installed), Bitwarden, SSH_AUTH_SOCK, then
+# ~/.ssh/*.pub. Asks the agents for their lists; never shows a prompt for
+# Bitwarden.
+_git_ssh_keys_collect() {
+    local seen="" agent sock keys line blob src files f
+    for agent in $(_git_ssh_agent_list) default; do
+        if [[ "${agent}" == "1password" && ! -x "$(_git_op_ssh_sign_path)" ]]; then
+            continue
+        fi
+        if [[ "${agent}" == "default" ]]; then
+            sock="${SSH_AUTH_SOCK:-}"
+        else
+            sock="$(_git_ssh_agent_socket "${agent}")"
+        fi
+        [[ -n "${sock}" ]] || continue
+        keys="$(_git_ssh_agent_keys "${sock}")" || continue
+        src="$(_git_ssh_agent_label "${agent}")"
+        while IFS= read -r line; do
+            [[ -z "${line}" ]] && continue
+            blob="$(awk '{ print $1 " " $2; exit }' <<< "${line}")"
+            grep -qxF -- "${blob}" <<< "${seen}" && continue
+            seen="${seen}${blob}"$'\n'
+            printf '%s\t%s\n' "${src}" "${line}"
+        done <<< "${keys}"
+    done
+
+    files="$(find "${HOME}/.ssh" -maxdepth 1 -type f -name '*.pub' 2>/dev/null | sort)"
+    while IFS= read -r f; do
+        [[ -z "${f}" ]] && continue
+        line="$(head -n 1 "${f}" 2>/dev/null)"
+        case "${line}" in
+            ssh-*|sk-ssh-*|sk-ecdsa-*|ecdsa-sha2-*) ;;
+            *) continue ;;
+        esac
+        blob="$(awk '{ print $1 " " $2; exit }' <<< "${line}")"
+        grep -qxF -- "${blob}" <<< "${seen}" && continue
+        seen="${seen}${blob}"$'\n'
+        # shellcheck disable=SC2088  # a label for the list, not a path
+        printf '%s\t%s\n' "~/.ssh/${f##*/}" "${line}"
+    done <<< "${files}"
+    return 0
+}
+
+# _git_can_ask — a person is there to answer a prompt.
+_git_can_ask() { [[ -t 0 ]]; }
+
+# _git_pick_ssh_key — a numbered list of _git_ssh_keys_collect on stderr,
+# then the chosen key line on stdout. Used when "ssh" is given as the key.
+_git_pick_ssh_key() {
+    if ! _git_can_ask; then
+        log_error "'ssh' as the signing key picks from a list, which needs a terminal. Pass the key text instead; git-signing-keys lists them." >&2
+        return 1
+    fi
+    local rows n=0 row ans line=""
+    rows="$(_git_ssh_keys_collect)"
+    if [[ -z "${rows}" ]]; then
+        log_error "No SSH keys found in 1Password, Bitwarden, SSH_AUTH_SOCK or ~/.ssh/*.pub. Unlock your password manager's app, or create a key, and try again." >&2
+        return 1
+    fi
+    echo "SSH keys:" >&2
+    while IFS= read -r row; do
+        n=$((n + 1))
+        printf '  %2d) %-14s %s\n' "${n}" "${row%%$'\t'*}" "$(_git_ssh_key_summary "${row#*$'\t'}")" >&2
+    done <<< "${rows}"
+    _read_prompt "Signing key [1-${n}]: " ans
+    case "${ans}" in
+        ''|*[!0-9]*) log_error "Not a number from the list: '${ans}'" >&2; return 1 ;;
+    esac
+    if [[ "${ans}" -lt 1 || "${ans}" -gt "${n}" ]]; then
+        log_error "Not a number from the list: '${ans}'" >&2
+        return 1
+    fi
+    line="$(sed -n "${ans}p" <<< "${rows}")"
+    printf '%s\n' "${line#*$'\t'}"
+}
+
+# _git_ssh_key_summary <key line> — "type comment" (or the start of the key
+# when it has no comment), for lists.
+_git_ssh_key_summary() {
+    awk '{
+        c = ""
+        for (i = 3; i <= NF; i++) c = c (c == "" ? "" : " ") $i
+        if (c == "") c = substr($2, 1, 16) "..."
+        print $1 "  " c
+        exit
+    }' <<< "$1"
+}
+
+# git-signing-keys [filter]
+# Lists the SSH keys you can sign with: those in 1Password's and Bitwarden's
+# agents, the agent SSH_AUTH_SOCK names, and ~/.ssh/*.pub, each with the
+# full key text to pass to git-add-project or git-update-project
+# --signing-key. [filter] keeps keys whose source, type or comment contain
+# it (any case).
+git-signing-keys() {
+    local filter="${1:-}" rows row n=0
+    rows="$(_git_ssh_keys_collect)"
+    if [[ -n "${filter}" && -n "${rows}" ]]; then
+        rows="$(grep -iF -- "${filter}" <<< "${rows}")"
+    fi
+    if [[ -z "${rows}" ]]; then
+        echo "No SSH keys found${filter:+ matching \"${filter}\"}."
+        echo "Looked in 1Password's agent (when op-ssh-sign is installed), Bitwarden's agent, SSH_AUTH_SOCK and ~/.ssh/*.pub."
+    else
+        while IFS= read -r row; do
+            n=$((n + 1))
+            printf '%d) %s  %s\n   %s\n' "${n}" "${row%%$'\t'*}" "$(_git_ssh_key_summary "${row#*$'\t'}")" "${row#*$'\t'}"
+        done <<< "${rows}"
+        echo ""
+        echo "Use one:  git-add-project <context> <provider> <email> \"<key text>\""
+        echo "      or: git-update-project <context> <provider> --signing-key \"<key text>\""
+        echo "Or pass ssh as the key to pick from this list."
+    fi
+    if declare -f gpg-list-signing-keys &>/dev/null; then
+        echo "GPG signing keys: gpg-list-signing-keys"
+    fi
+    return 0
+}
+
+# git-test-sign
+# Signs a test message the way a commit here would: with this folder's
+# user.signingkey, gpg.format and signer. Run it inside a repository in a
+# project, where the project's profile applies. It asks for approval or a
+# passphrase just as a commit does, so it shows whether signing works from
+# here before you commit. Nothing is written.
+git-test-sign() {
+    local key format program label tmp keyfile out rc line
+    key="$(git config --get user.signingkey 2>/dev/null)"
+    if [[ -z "${key}" ]]; then
+        log_error "No signing key here: user.signingkey is unset. Inside a project, run this in one of its repositories."
+        return 1
+    fi
+    format="$(git config --get gpg.format 2>/dev/null)"
+    format="${format:-openpgp}"
+
+    if [[ "${format}" == "openpgp" ]]; then
+        if declare -f gpg-test-sign &>/dev/null; then
+            gpg-test-sign "${key}"
+            return $?
+        fi
+        command -v gpg &>/dev/null || { log_error "gpg not found"; return 1; }
+        log_info "Signing a test message with ${key}..."
+        out="$(printf 'workbench-git test\n' | gpg --clearsign --local-user "${key}" 2>&1 >/dev/null)"; rc=$?
+    elif [[ "${format}" == "ssh" ]]; then
+        program="$(git config --get gpg.ssh.program 2>/dev/null)"
+        program="${program:-ssh-keygen}"
+        if ! command -v "${program}" &>/dev/null; then
+            log_error "The signer isn't there: ${program}"
+            return 1
+        fi
+        tmp="$(mktemp -d)" || return 1
+        case "${key}" in
+            key::*|ssh-*|sk-ssh-*|sk-ecdsa-*|ecdsa-sha2-*)
+                keyfile="${tmp}/key.pub"
+                _git_ssh_key_line "${key}" > "${keyfile}" ;;
+            *)
+                keyfile="$(_git_ssh_key_expand "${key}")" ;;
+        esac
+        case "${program}" in
+            */op-ssh-sign) label="1Password" ;;
+            */wb-ssh-sign) label="the agent at $(git config --get workbench.sshSigningAgent 2>/dev/null)" ;;
+            *)             label="ssh-keygen and SSH_AUTH_SOCK" ;;
+        esac
+        line="$(_git_ssh_key_line "${key}" 2>/dev/null)"
+        log_info "Signing a test message with $(_git_ssh_key_summary "${line:-${key}}") through ${label}..."
+        out="$(printf 'workbench-git test\n' | "${program}" -Y sign -n git -f "${keyfile}" 2>&1 >/dev/null)"; rc=$?
+        command rm -rf "${tmp}"
+    else
+        log_error "gpg.format is ${format}; git-test-sign knows openpgp and ssh"
+        return 1
+    fi
+
+    if [[ "${rc}" -eq 0 ]]; then
+        log_info "Signing works"
+        return 0
+    fi
+    [[ -n "${out}" ]] && printf '%s\n' "${out}" >&2
+    if [[ "${format}" == "ssh" ]]; then
+        log_error "Signing failed. Is the password manager's app running with its SSH agent on, and the key in it? git-sync-projects --status shows the signer each project uses."
+    else
+        log_error "Signing failed."
+    fi
+    return 1
+}
+
+# git-push-signing-key <context> <provider>
+# Publishes the project's signing key to its forge, with the project's CLI
+# login (its Context's config directory), so commits show as verified. An
+# SSH key is added as a signing key. A GPG key goes through workbench-gpg's
+# push function for that forge. Forges without a CLI route get the key and
+# where to paste it.
+git-push-signing-key() {
+    local context="${1:-}" provider="${2:-}"
+    if [[ -z "${context}" || -z "${provider}" ]]; then
+        log_error "Usage: git-push-signing-key <context> <provider>"
+        return 1
+    fi
+    _git_require_yq || return 1
+    if ! _git_manifest_project_exists "${context}" "${provider}"; then
+        log_error "Project ${context}/${provider} not found. Use git-list-projects to review."
+        return 1
+    fi
+
+    local profile_path key format cli host var dir hostvar
+    profile_path="${HOME}/.config/git/profiles/$(_git_profile_name "${context}" "${provider}").inc"
+    key="$(git config --file "${profile_path}" --get user.signingkey 2>/dev/null)"
+    if [[ -z "${key}" ]]; then
+        log_error "${context}/${provider} has no signing key. Set one with git-update-project ${context} ${provider} --signing-key <key>"
+        return 1
+    fi
+    format="$(git config --file "${profile_path}" --get gpg.format 2>/dev/null)"
+    format="${format:-$(_git_signing_format "${key}")}"
+    cli="$(_git_manifest_field "${context}" "${provider}" cli)"
+    host="$(_git_manifest_field "${context}" "${provider}" cli_host)"
+    var=""; dir=""; hostvar=""
+    if [[ -n "${cli}" ]]; then
+        var="$(_git_cli_dir_var "${cli}")"
+        dir="$(_git_cli_config_dir "${cli}" "${context}")"
+        hostvar="$(_git_cli_host_var "${cli}")"
+    fi
+
+    if [[ "${format}" == "ssh" ]]; then
+        _git_push_ssh_signing_key "${key}" "${cli}" "${var}" "${dir}" "${hostvar}" "${host}" "${context}" "${provider}"
+    else
+        _git_push_gpg_signing_key "${key}" "${cli}" "${var}" "${dir}" "${hostvar}" "${host}"
+    fi
+}
+
+# _git_push_ssh_signing_key <key> <cli> <dir-var> <dir> <host-var> <host> <context> <provider>
+_git_push_ssh_signing_key() {
+    local key="$1" cli="$2" var="$3" dir="$4" hostvar="$5" host="$6" context="$7" provider="$8"
+    local line tmp title out rc hint
+    if ! line="$(_git_ssh_key_line "${key}")"; then
+        log_error "Couldn't read the public key from '${key}'"
+        return 1
+    fi
+    title="workbench ${context}/${provider} signing ($(uname -n))"
+    tmp="$(mktemp -d)" || return 1
+    printf '%s\n' "${line}" > "${tmp}/key.pub"
+    rc=3
+    if [[ -n "${cli}" ]] && _git_cli_present "${cli}"; then
+        log_info "Adding the key to ${context}/${provider} as a signing key..."
+        out="$(
+            [[ -n "${var}" ]] && export "${var}=${dir}"
+            [[ -n "${hostvar}" && -n "${host}" ]] && export "${hostvar}=${host}"
+            _git_cli_signing_key_add "${cli}" "${tmp}/key.pub" "${title}" 2>&1
+        )"; rc=$?
+    fi
+    command rm -rf "${tmp}"
+    if [[ "${rc}" -eq 0 ]]; then
+        log_info "Added: ${title}"
+        return 0
+    fi
+    if [[ "${rc}" -ne 3 ]]; then
+        [[ -n "${out}" ]] && printf '%s\n' "${out}" >&2
+        hint="$(_git_cli_signing_key_hint "${cli}" "${out}")"
+        if [[ -n "${hint}" ]]; then
+            log_warn "${hint}"
+        else
+            log_error "Adding the key failed."
+        fi
+        return 1
+    fi
+    log_info "There's no CLI route for ${context}/${provider}${cli:+ (${cli})}. Add this key in the forge's SSH key settings, as a signing key:"
+    printf '%s\n' "${line}"
+    return 0
+}
+
+# _git_push_gpg_signing_key <key> <cli> <dir-var> <dir> <host-var> <host>
+_git_push_gpg_signing_key() {
+    local key="$1" cli="$2" var="$3" dir="$4" hostvar="$5" host="$6" fn id
+    fn=""
+    [[ -n "${cli}" ]] && fn="$(_git_cli_gpg_push_fn "${cli}")"
+    # workbench-gpg matches the 16-digit key ID: drop 0x and a trailing !,
+    # take the last 16 digits of a fingerprint, upper-case it.
+    id="${key#0x}"; id="${id#0X}"; id="${id%!}"
+    [[ "${#id}" -gt 16 ]] && id="$(printf '%s' "${id}" | tail -c 16)"
+    id="$(printf '%s' "${id}" | tr '[:lower:]' '[:upper:]')"
+    if [[ -n "${fn}" ]] && declare -f "${fn}" &>/dev/null; then
+        (
+            [[ -n "${var}" ]] && export "${var}=${dir}"
+            [[ -n "${hostvar}" && -n "${host}" ]] && export "${hostvar}=${host}"
+            "${fn}" "${id}"
+        )
+        return $?
+    fi
+    log_info "No route to publish GPG keys here${cli:+ for ${cli}}${fn:+ without workbench-gpg}. Export the public key and paste it in the forge's GPG key settings:"
+    echo "  gpg --armor --export ${id}"
+    return 0
+}
+
+# _git_sync_ssh_signer <profile> <context> <provider>
+# git-sync-projects' half of the signer: rewrite an SSH key's signer from the
+# stored signing_agent. Nothing is asked of any agent. A profile with an SSH
+# key and no stored signing_agent (added before D168) is left as it is;
+# --status says how to choose one.
+_git_sync_ssh_signer() {
+    local profile_path="$1" context="$2" provider="$3" key agent
+    key="$(git config --file "${profile_path}" --get user.signingkey 2>/dev/null)"
+    [[ -n "${key}" && "$(_git_signing_format "${key}")" == "ssh" ]] || return 0
+    agent="$(_git_manifest_field "${context}" "${provider}" signing_agent)"
+    [[ -n "${agent}" ]] || return 0
+    _git_write_ssh_signer --file "${profile_path}" -- "${agent}"
 }
 
 # Interactive setup of your git identity — the values in ~/.gitconfig only
@@ -354,7 +983,12 @@ git-setup-identity() {
     git config --global merge.tool "${mergetool}"
 
     if [[ -n "${key}" ]]; then
-        _git_write_signing --global -- "${key}"
+        local agent=""
+        if [[ "$(_git_signing_format "${key}")" == "ssh" \
+            && -z "$(git config --global --get gpg.ssh.program 2>/dev/null)" ]]; then
+            agent="$(_git_ssh_signer_resolve "${key}" auto)"
+        fi
+        _git_write_signing --global -- "${key}" "${agent}"
     fi
 
     # A new [user] section lands at the end of ~/.gitconfig, after the
@@ -704,6 +1338,57 @@ _git_cli_dir_var() {
     return 0
 }
 
+# _git_cli_host_var <cli> — the variable that points the CLI at a host other
+# than its default; matches files/workbench-git-context.sh. Empty for fj.
+_git_cli_host_var() {
+    case "${1:-}" in
+        gh)   echo "GH_HOST" ;;
+        glab) echo "GITLAB_HOST" ;;
+        gt)   echo "GITEA_CLI_HOST" ;;
+    esac
+    return 0
+}
+
+# _git_cli_signing_key_add <cli> <pub-file> <title>
+# Uploads an SSH public key to the forge as a signing key, with whatever
+# login the environment points the CLI at. Returns 3 when the CLI has no way
+# to do it, so the caller prints the manual route instead.
+_git_cli_signing_key_add() {
+    case "${1:-}" in
+        gh)   gh ssh-key add "$2" --type signing --title "$3" ;;
+        glab) glab ssh-key add "$2" --title "$3" --usage-type signing ;;
+        *)    return 3 ;;
+    esac
+}
+
+# _git_cli_signing_key_hint <cli> <output> — a next step for a failed upload,
+# from the CLI's own words; nothing when there is none to give.
+_git_cli_signing_key_hint() {
+    case "${1:-}" in
+        gh)
+            if grep -q 'admin:ssh_signing_key' <<< "${2:-}"; then
+                echo "gh's login can't add signing keys yet. Inside the project folder, run: gh auth refresh -s admin:ssh_signing_key"
+            elif grep -qi 'already' <<< "${2:-}"; then
+                echo "GitHub already has this key as a signing key."
+            fi ;;
+        glab)
+            if grep -qi 'already been taken' <<< "${2:-}"; then
+                echo "GitLab already has this key. If its usage type is Authentication only, it can't verify commits: in GitLab, open Preferences, then SSH Keys, and change it to Authentication & Signing (or delete the key and run this again)."
+            fi ;;
+    esac
+    return 0
+}
+
+# _git_cli_gpg_push_fn <cli> — workbench-gpg's function that publishes a GPG
+# key with this CLI's login; empty when there is none.
+_git_cli_gpg_push_fn() {
+    case "${1:-}" in
+        gh)   echo "gpg-push-github" ;;
+        glab) echo "gpg-push-gitlab" ;;
+    esac
+    return 0
+}
+
 # _git_cli_active_dir <cli> — the store the current environment points the
 # CLI at (empty when none). Used to skip the adopt probe inside a project.
 _git_cli_active_dir() {
@@ -900,7 +1585,7 @@ _git_manifest_add() {
         "${manifest}"
 }
 
-# field: email | signing_key | name | ssh_key | cli | cli_host
+# field: email | signing_key | signing_agent | name | ssh_key | cli | cli_host
 _git_manifest_update_field() {
     local context="$1" provider="$2" field="$3" value="$4"
     local manifest; manifest="$(_git_manifest)"
@@ -912,6 +1597,10 @@ _git_manifest_update_field() {
         signing_key)
             CTX="${context}" PROV="${provider}" VAL="${value}" \
                 yq -i '(.projects[] | select(.context == env(CTX) and .provider == env(PROV))).signing_key = env(VAL)' \
+                "${manifest}" ;;
+        signing_agent)
+            CTX="${context}" PROV="${provider}" VAL="${value}" \
+                yq -i '(.projects[] | select(.context == env(CTX) and .provider == env(PROV))).signing_agent = env(VAL)' \
                 "${manifest}" ;;
         name)
             CTX="${context}" PROV="${provider}" VAL="${value}" \
@@ -1025,13 +1714,13 @@ _git_write_ssh_command() {
 
 # Write (or update) a profile .inc file using git's own config parser.
 _git_write_profile() {
-    local profile_path="$1" email="$2" signing_key="${3:-}" name="${4:-}" ssh_key="${5:-}"
+    local profile_path="$1" email="$2" signing_key="${3:-}" name="${4:-}" ssh_key="${5:-}" signing_agent="${6:-}"
     # profiles/ was created by the pre-D82 post-deploy hook; now on first use.
     mkdir -p "$(dirname "${profile_path}")" || return 1
     git config --file "${profile_path}" user.email "${email}"
     [[ -n "${name}" ]]        && git config --file "${profile_path}" user.name "${name}"
     if [[ -n "${signing_key}" ]]; then
-        _git_write_signing --file "${profile_path}" -- "${signing_key}"
+        _git_write_signing --file "${profile_path}" -- "${signing_key}" "${signing_agent}"
     fi
     if [[ -n "${ssh_key}" ]]; then
         _git_write_ssh_command "${profile_path}" "${ssh_key}" || true
@@ -1125,6 +1814,7 @@ _git_regenerate_includes() {
 
     command mv "${tmp}" "${includes_file}"
     log_info "Regenerated: ${includes_file} (${written} projects)"
+    _git_regenerate_allowed_signers
     [[ "${skipped}" -eq 0 ]] || log_warn "${skipped} project(s) left out of ${includes_file}: invalid context or provider"
     return 0
 }
@@ -1568,11 +2258,14 @@ _git_list_projects_rows() {
 # the prompt entirely for scripted use.
 #
 git-add-project() {
-    local no_cli=false ssh_key=""
+    local no_cli=false ssh_key="" signing_agent="auto"
     local -a positional=()
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --no-cli) no_cli=true; shift ;;
+            --signing-agent)
+                [[ -z "${2:-}" ]] && { log_error "--signing-agent requires a value (auto, 1password, bitwarden, default, or a socket path)"; return 1; }
+                signing_agent="$2"; shift 2 ;;
             --ssh-key)
                 [[ -z "${2:-}" ]] && { log_error "--ssh-key requires a path"; return 1; }
                 ssh_key="$2"; shift 2 ;;
@@ -1585,7 +2278,7 @@ git-add-project() {
     local signing_key="${4:-}" name="${5:-}"
 
     if [[ -z "${context}" || -z "${provider}" || -z "${email}" ]]; then
-        log_error "Usage: git-add-project <context> <provider> <email> [signing-key] [name] [--no-cli] [--ssh-key <path>]"
+        log_error "Usage: git-add-project <context> <provider> <email> [signing-key|ssh] [name] [--no-cli] [--ssh-key <path>] [--signing-agent <auto|1password|bitwarden|default|socket>]"
         log_error "Example: git-add-project Personal GitHub me@example.com"
         log_error "Example: git-add-project Acme AzureDevOps me@acme.com GPGFINGERPRINT"
         return 1
@@ -1597,10 +2290,19 @@ git-add-project() {
 
     _git_require_yq || return 1
 
+    # "ssh" as the key picks one from the SSH keys workbench-git can see.
     # Resolve a master key to its [S] signing subkey when workbench-gpg is
     # loaded (soft dependency — see _git_resolve_signing_key).
+    if [[ "${signing_key}" == "ssh" ]]; then
+        signing_key="$(_git_pick_ssh_key)" || return 1
+    fi
     if [[ -n "${signing_key}" ]]; then
         signing_key="$(_git_resolve_signing_key "${signing_key}")" || return 1
+    fi
+    # For an SSH key, which agent signs: resolved once, here, and stored.
+    local resolved_agent=""
+    if [[ -n "${signing_key}" && "$(_git_signing_format "${signing_key}")" == "ssh" ]]; then
+        resolved_agent="$(_git_ssh_signer_resolve "${signing_key}" "${signing_agent}")" || return 1
     fi
 
     if [[ -n "${ssh_key}" ]]; then
@@ -1626,13 +2328,14 @@ git-add-project() {
     log_info "Directory: ${project_dir}"
 
     if [[ ! -f "${profile_path}" ]]; then
-        _git_write_profile "${profile_path}" "${email}" "${signing_key}" "${name}" "${ssh_key}"
+        _git_write_profile "${profile_path}" "${email}" "${signing_key}" "${name}" "${ssh_key}" "${resolved_agent}"
         log_info "Profile:   ${profile_path}"
     else
         log_warn "Profile already exists (not overwritten): ${profile_path}"
     fi
 
     _git_manifest_add "${context}" "${provider}" "${email}" "${signing_key}" "${name}" "${ssh_key}"
+    [[ -n "${resolved_agent}" ]] && _git_manifest_update_field "${context}" "${provider}" signing_agent "${resolved_agent}"
     log_info "Manifest:  updated"
 
     _git_regenerate_includes
@@ -1811,7 +2514,8 @@ git-remove-project-cli() {
 
 # Update fields on an existing project.
 #
-# Usage: git-update-project <context> <provider> [--email <e>] [--signing-key <k>]
+# Usage: git-update-project <context> <provider> [--email <e>] [--signing-key <k|ssh>]
+#                            [--signing-agent <auto|1password|bitwarden|default|socket>]
 #                            [--name <n>] [--ssh-key <path|none>]
 #                            [--cli <gh|glab|gt|fj|none>] [--cli-host <hostname>]
 #
@@ -1820,7 +2524,7 @@ git-update-project() {
     shift 2 2>/dev/null || true
 
     if [[ -z "${context}" || -z "${provider}" ]]; then
-        log_error "Usage: git-update-project <context> <provider> [--email <e>] [--signing-key <k>] [--name <n>] [--ssh-key <path|none>] [--cli <$(_git_cli_choices '|')|none>] [--cli-host <hostname>]"
+        log_error "Usage: git-update-project <context> <provider> [--email <e>] [--signing-key <k|ssh>] [--signing-agent <auto|1password|bitwarden|default|socket>] [--name <n>] [--ssh-key <path|none>] [--cli <$(_git_cli_choices '|')|none>] [--cli-host <hostname>]"
         return 1
     fi
 
@@ -1837,7 +2541,7 @@ git-update-project() {
     if [[ ! -f "${profile_path}" ]]; then
         log_warn "Profile missing — recreating from manifest."
         local manifest; manifest="$(_git_manifest)"
-        local cur_email cur_key cur_ssh_key
+        local cur_email cur_key cur_ssh_key cur_agent
         cur_email=$(CTX="${context}" PROV="${provider}" \
             yq '.projects[] | select(.context == env(CTX) and .provider == env(PROV)) | .email' \
             "${manifest}")
@@ -1847,14 +2551,16 @@ git-update-project() {
         cur_ssh_key=$(CTX="${context}" PROV="${provider}" \
             yq '.projects[] | select(.context == env(CTX) and .provider == env(PROV)) | .ssh_key // ""' \
             "${manifest}")
-        _git_write_profile "${profile_path}" "${cur_email}" "${cur_key}" "" "${cur_ssh_key}"
+        cur_agent="$(_git_manifest_field "${context}" "${provider}" signing_agent)"
+        _git_write_profile "${profile_path}" "${cur_email}" "${cur_key}" "" "${cur_ssh_key}" "${cur_agent}"
     fi
 
     local updated=false
     # Declared once, here, not in the case arms below: zsh prints
     # "name=value" when an already-local name is re-declared without a
     # value, which happens when two options share a variable (D157).
-    local resolved_key prev_cli prev_host prev_cli_dir cur_host cur_cli
+    local prev_cli prev_host prev_cli_dir cur_host cur_cli
+    local new_key="" new_agent="" signing_changed=false
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -1865,12 +2571,14 @@ git-update-project() {
                 log_info "Updated email → ${2}"
                 updated=true; shift 2 ;;
             --signing-key)
+                # Applied after the loop, together with --signing-agent.
                 [[ -z "${2:-}" ]] && { log_error "--signing-key requires a value"; return 1; }
-                resolved_key="$(_git_resolve_signing_key "${2}")" || return 1
-                _git_write_signing --file "${profile_path}" -- "${resolved_key}"
-                _git_manifest_update_field "${context}" "${provider}" signing_key "${resolved_key}"
-                log_info "Updated signing key → ${resolved_key}"
-                updated=true; shift 2 ;;
+                new_key="${2}"
+                signing_changed=true; updated=true; shift 2 ;;
+            --signing-agent)
+                [[ -z "${2:-}" ]] && { log_error "--signing-agent requires a value (auto, 1password, bitwarden, default, or a socket path)"; return 1; }
+                new_agent="${2}"
+                signing_changed=true; updated=true; shift 2 ;;
             --name)
                 [[ -z "${2:-}" ]] && { log_error "--name requires a value"; return 1; }
                 git config --file "${profile_path}" user.name "${2}"
@@ -1935,16 +2643,59 @@ git-update-project() {
                 fi
                 updated=true; shift 2 ;;
             *)
-                log_error "Unknown option: $1  (valid: --email, --signing-key, --name, --ssh-key, --cli, --cli-host)"
+                log_error "Unknown option: $1  (valid: --email, --signing-key, --signing-agent, --name, --ssh-key, --cli, --cli-host)"
                 return 1 ;;
         esac
     done
+
+    if "${signing_changed}"; then
+        _git_update_project_signing "${context}" "${provider}" "${profile_path}" "${new_key}" "${new_agent}" || return 1
+    fi
 
     if "${updated}"; then
         _git_settle_layers
     else
         log_warn "No fields specified — nothing changed."
     fi
+}
+
+# _git_update_project_signing <context> <provider> <profile> <new-key> <new-agent>
+# git-update-project's --signing-key and --signing-agent. A new key without
+# --signing-agent resolves its signer with auto. --signing-agent alone
+# re-resolves the signer for the key the project already has.
+_git_update_project_signing() {
+    local context="$1" provider="$2" profile_path="$3" new_key="$4" new_agent="$5"
+    local key agent=""
+    if [[ -n "${new_key}" ]]; then
+        if [[ "${new_key}" == "ssh" ]]; then
+            new_key="$(_git_pick_ssh_key)" || return 1
+        fi
+        key="$(_git_resolve_signing_key "${new_key}")" || return 1
+    else
+        key="$(_git_manifest_field "${context}" "${provider}" signing_key)"
+        if [[ -z "${key}" || "$(_git_signing_format "${key}")" != "ssh" ]]; then
+            log_error "--signing-agent applies to an SSH signing key; ${context}/${provider} has ${key:-none}."
+            return 1
+        fi
+    fi
+
+    if [[ "$(_git_signing_format "${key}")" == "ssh" ]]; then
+        agent="$(_git_ssh_signer_resolve "${key}" "${new_agent:-auto}")" || return 1
+    elif [[ -n "${new_agent}" ]]; then
+        log_warn "--signing-agent ignored: ${key} is a GPG key."
+    fi
+
+    _git_write_signing --file "${profile_path}" -- "${key}" "${agent}"
+    _git_manifest_update_field "${context}" "${provider}" signing_key "${key}"
+    if [[ -n "${agent}" ]]; then
+        _git_manifest_update_field "${context}" "${provider}" signing_agent "${agent}"
+        log_info "Signing key → $(_git_ssh_key_summary "$(_git_ssh_key_line "${key}" 2>/dev/null || printf '%s' "${key}")"), signer: $(_git_ssh_agent_label "${agent}")"
+    else
+        [[ -n "$(_git_manifest_field "${context}" "${provider}" signing_agent)" ]] \
+            && _git_manifest_del_field "${context}" "${provider}" signing_agent
+        log_info "Updated signing key → ${key}"
+    fi
+    _git_regenerate_allowed_signers
 }
 
 # Remove a project from config. Does NOT delete the directory or repos.
@@ -2045,7 +2796,7 @@ git-sync-projects() {
             fi
 
             signing_s=""
-            [[ -f "${profile_path}" ]] && signing_s="$(_git_signing_status "${profile_path}")"
+            [[ -f "${profile_path}" ]] && signing_s="$(_git_signing_status "${profile_path}" "${ctx}" "${prov}")"
             [[ -n "${signing_s}" ]] && printf '  %-20s %-20s  signing: %s\n' "" "" "${signing_s}"
 
             if [[ -n "${cli}" ]]; then
@@ -2075,7 +2826,7 @@ git-sync-projects() {
     log_info "Syncing ${count} projects from manifest ..."
     # Declared once, outside the loop (D157).
     local i
-    local ctx prov email key name ssh_key cli host profile_name project_dir profile_path
+    local ctx prov email key name ssh_key cli host profile_name project_dir profile_path agent
     for (( i=0; i<count; i++ )); do
         ctx=$(yq      ".projects[${i}].context"              "${manifest}")
         prov=$(yq     ".projects[${i}].provider"             "${manifest}")
@@ -2085,6 +2836,7 @@ git-sync-projects() {
         ssh_key=$(yq  ".projects[${i}].ssh_key // \"\""      "${manifest}")
         cli=$(yq      ".projects[${i}].cli // \"\""          "${manifest}")
         host=$(yq     ".projects[${i}].cli_host // \"\""     "${manifest}")
+        agent=$(yq    ".projects[${i}].signing_agent // \"\"" "${manifest}")
 
         # A hand-edited entry must not create directories or profiles outside
         # where they belong, nor reach project-includes.
@@ -2099,10 +2851,11 @@ git-sync-projects() {
 
         [[ ! -d "${project_dir}" ]] && { mkdir -p "${project_dir}"; log_info "Created: ${project_dir}"; }
         if [[ ! -f "${profile_path}" ]]; then
-            _git_write_profile "${profile_path}" "${email}" "${key}" "${name}" "${ssh_key}"
+            _git_write_profile "${profile_path}" "${email}" "${key}" "${name}" "${ssh_key}" "${agent}"
             log_info "Created: ${profile_path}"
         else
             _git_backfill_signing_format "${profile_path}"
+            _git_sync_ssh_signer "${profile_path}" "${ctx}" "${prov}"
         fi
 
         [[ -n "${cli}" ]] && _git_wire_project_cli "${ctx}" "${prov}" "${cli}" "${host}"
@@ -2128,10 +2881,12 @@ _git_backfill_signing_format() {
     log_info "Set gpg.format ${format} in ${profile_path}"
 }
 
-# _git_signing_status <profile> — the signing part of git-sync-projects
-# --status: "<state> <detail>", nothing when the profile has no key.
+# _git_signing_status <profile> [context] [provider] — the signing part of
+# git-sync-projects --status: "<state> <detail>", nothing when the profile
+# has no key. For an SSH key it names the signer and checks that its program
+# or socket exists; it never asks an agent anything.
 _git_signing_status() {
-    local profile_path="$1" key format want
+    local profile_path="$1" context="${2:-}" provider="${3:-}" key format want
     key="$(git config --file "${profile_path}" --get user.signingkey 2>/dev/null)"
     [[ -z "${key}" ]] && return 0
     format="$(git config --file "${profile_path}" --get gpg.format 2>/dev/null)"
@@ -2140,8 +2895,36 @@ _git_signing_status() {
         printf '%s\n' "✗ no gpg.format (inherits ~/.gitconfig; run git-sync-projects)"
     elif [[ "${format}" != "${want}" ]]; then
         printf '%s\n' "✗ gpg.format ${format}, but the key looks like ${want}"
+    elif [[ "${format}" == "ssh" ]]; then
+        _git_ssh_signer_status "${profile_path}" "${context}" "${provider}"
     else
         printf '%s\n' "✓ ${format}"
+    fi
+}
+
+# _git_ssh_signer_status <profile> <context> <provider> — one status line.
+_git_ssh_signer_status() {
+    local profile_path="$1" context="$2" provider="$3" agent program sock
+    agent=""
+    [[ -n "${context}" ]] && agent="$(_git_manifest_field "${context}" "${provider}" signing_agent)"
+    program="$(git config --file "${profile_path}" --get gpg.ssh.program 2>/dev/null)"
+    sock="$(git config --file "${profile_path}" --get workbench.sshSigningAgent 2>/dev/null)"
+    if [[ -z "${agent}" ]]; then
+        printf '%s\n' "⚠ ssh, signer not chosen (uses ~/.gitconfig's): git-update-project ${context} ${provider} --signing-agent auto"
+    elif [[ -n "${sock}" ]]; then
+        if [[ -S "${sock}" ]]; then
+            printf '%s\n' "✓ ssh, $(_git_ssh_agent_label "${agent}") agent (${sock})"
+        else
+            printf '%s\n' "✗ ssh, $(_git_ssh_agent_label "${agent}") agent not running (${sock})"
+        fi
+    elif [[ -n "${program}" ]]; then
+        if [[ -x "${program}" ]]; then
+            printf '%s\n' "✓ ssh, $(_git_ssh_agent_label "${agent}") (${program})"
+        else
+            printf '%s\n' "✗ ssh, $(_git_ssh_agent_label "${agent}"): ${program} not found"
+        fi
+    else
+        printf '%s\n' "✓ ssh, ssh-keygen with SSH_AUTH_SOCK"
     fi
 }
 
