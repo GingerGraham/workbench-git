@@ -4,6 +4,8 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-16
+
 ### Added
 
 - **`git-sync-projects --status` shows each project's signing format.** Each
