@@ -4,6 +4,8 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-16
+
 ### Fixed
 
 - **Forge CLI checks could report a CLI as the wrong one, or a version as
