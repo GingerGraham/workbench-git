@@ -4,6 +4,8 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-16
+
 ### Changed
 
 - **Choosing a signing key with `ssh` uses the same numbered picker as the
