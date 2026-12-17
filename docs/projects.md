@@ -61,7 +61,7 @@ The result is that a repository only needs to be in the right folder. There is n
 Two things to know:
 
 - Only repositories **inside** a project folder are affected. A repository you clone somewhere else uses your global identity.
-- The profile file name is the Context and Provider in lower case, joined with `-`, with spaces turned into `-`. Two Contexts that differ only by case share one profile file. Avoid that.
+- The profile file name is the Context and Provider in lower case, joined with `-`, with spaces turned into `-`. Two projects whose names differ only by case, or by a space against a `-`, would share one profile file, so `git-add-project` refuses the second.
 
 ## Walkthrough
 
@@ -84,6 +84,8 @@ git-add-project Personal GitHub you@example.com
 git-add-project Acme AzureDevOps you@acme.example
 ```
 
+Or run `git-add-project` with no arguments and answer the questions.
+
 Each command creates the folder, writes the profile, records the project in `projects.yml` and rebuilds `project-includes`. In a terminal, `git-add-project` then offers to set up a forge CLI (`gh`, `glab`, `gt` or `fj`) for the project. [CLI contexts](cli-contexts.md) covers that. Answer `n` for now.
 
 Check that both exist:
@@ -93,10 +95,10 @@ git-list-projects
 ```
 
 ```text
-CONTEXT   PROVIDER     EMAIL             SIGNING KEY  CLI  SSH KEY
--------   --------     -----             -----------  ---  -------
-Personal  GitHub       you@example.com   (none)       -    -
-Acme      AzureDevOps  you@acme.example  (none)       -    -
+CONTEXT   PROVIDER     NAME      EMAIL             SIGNING KEY  CLI  SSH KEY
+-------   --------     ----      -----             -----------  ---  -------
+Personal  GitHub       (global)  you@example.com   (none)       -    -
+Acme      AzureDevOps  (global)  you@acme.example  (none)       -    -
 
 Projects base: ~/Projects
 ```
@@ -136,35 +138,49 @@ The projects base may contain spaces. It may not contain control characters, quo
 ### git-add-project
 
 ```sh
-git-add-project <context> <provider> <email> [signing-key|ssh] [name] [--no-cli] [--ssh-key <path>]
-                [--signing-agent <auto|1password|bitwarden|default|socket>]
+git-add-project [<context> <provider> <email> [<signing-key>|ssh|gpg] [<name>]]
+                [--email <e>] [--name <n>] [--signing-key <k|ssh|gpg>]
+                [--ssh-key <path>] [--signing-agent <auto|1password|bitwarden|default|socket>] [--no-cli]
 ```
 
 Adds a project. It creates `<projects base>/<context>/<provider>/`, the profile, the `projects.yml` entry and the `project-includes` line.
 
-- `signing-key` is a GPG key ID or fingerprint, or an SSH public key in quotes. The profile gets the `gpg.format` that matches it. `ssh` instead of a key lists the SSH keys you have (in 1Password, Bitwarden, your SSH agent and `~/.ssh`) and asks which to use; it needs a terminal. [Commit signing](signing.md) explains what happens to the key.
+The simplest way is to run it with no arguments. It asks for each field in turn, suggests values where it can (the email and name another project in the same Context uses, your global email), shows what it will create, and asks you to confirm. `q` at any question gives up without changing anything.
+
+If you give some of the fields, it asks only for the ones that are missing or wrong. If no name would apply in the project, because you didn't give one and have no global `user.name`, it asks for one: git can't commit without a name.
+
+With no terminal, as in a script, it never asks. A missing or invalid field stops it, with a message for each problem. A missing name is only a warning, because you may set a global one later.
+
+- `email` must look like an email. A GPG key ID in its place, usually because the email was left out, is refused with a message saying so.
+- `signing-key` is a GPG key ID or fingerprint, or an SSH public key in quotes. The profile gets the `gpg.format` that matches it. `ssh` instead of a key lists the SSH keys you have (in 1Password, Bitwarden, your SSH agent and `~/.ssh`) and asks which to use. `gpg` lists the GPG signing keys in your keyring; it needs workbench-gpg. Both need a terminal. If a GPG key has no user ID with the project's email, you are warned, because GitHub and GitLab would show its commits as Unverified. [Commit signing](signing.md) explains what happens to the key.
 - `--signing-agent` chooses which SSH agent signs with an SSH key. The default, `auto`, finds the agent that holds it. [SSH signing](signing.md#ssh-signing) lists the values.
-- `name` sets `user.name` for the project. Leave it out to keep your global name. To give a name without a key, pass an empty key: `git-add-project Acme GitHub you@acme.example "" "Your Name"`.
+- `name` sets `user.name` for the project. Leave it out to use your global name.
+- `--email`, `--name` and `--signing-key` are the same as the positional arguments, and save you counting positions: `git-add-project Acme GitHub --email you@acme.example --name "Your Name"`. Give each field one way only.
 - `--ssh-key <path>` makes git use one SSH key in this project. See [The per-project SSH key](#the-per-project-ssh-key).
 - `--no-cli` skips the question about the forge CLI. The question is only asked when you run the command in a terminal, so scripts never see it.
+- `-h` or `--help` shows the usage.
 
-If the project already exists, nothing changes and the command tells you to use `git-update-project`. If its profile file already exists, the profile is kept as it is and the command warns you, so use `git-update-project` to change a project that is already set up.
+If the project already exists, nothing changes and the command tells you to use `git-update-project`. Two projects whose names differ only in case, or in a space against a `-`, would share a profile file, so the second is refused. If a profile file for the project is already there, it is kept, and the command tells you which of its values differ from what you gave.
 
 ```sh
-git-add-project Acme GitHub you@acme.example 0xAAAA1111BBBB2222
-git-add-project Acme GitHub you@acme.example 0xAAAA1111BBBB2222 "Your Name" --no-cli
-git-add-project Acme GitHub you@acme.example --ssh-key "~/.ssh/id_ed25519_acme"
+git-add-project                                                  # asks for everything
+git-add-project Acme GitHub                                      # asks for the email
+git-add-project Acme GitHub you@acme.example gpg                 # pick a GPG signing key
 git-add-project Acme GitHub you@acme.example ssh                 # pick an SSH signing key
+git-add-project Acme GitHub --email you@acme.example --name "Your Name" --no-cli
+git-add-project Acme GitHub you@acme.example --ssh-key "~/.ssh/id_ed25519_acme"
 ```
 
 ### git-update-project
 
 ```sh
-git-update-project <context> <provider> [--email <e>] [--signing-key <k|ssh>] [--signing-agent <a>]
-                   [--name <n>] [--ssh-key <path|none>] [--cli <gh|glab|gt|fj|none>] [--cli-host <hostname>]
+git-update-project [<context> <provider>] [--email <e>] [--signing-key <k|ssh|gpg>] [--signing-agent <a>]
+                   [--name <n>] [--ssh-key <path|none>] [--cli <gh|glab|gt|fj|none>] [--cli-host <hostname>] [-h]
 ```
 
-Changes one or more fields of an existing project. It updates the profile and `projects.yml` together. If the profile file has gone missing, it is recreated from `projects.yml` first.
+Changes one or more fields of an existing project. It updates the profile and `projects.yml` together. If the profile file has gone missing, it is recreated from `projects.yml` first, with its name.
+
+Run it with no arguments to pick the project from a list, or with only the Context and Provider to choose what to change from a menu; both need a terminal. `--email` and `--name` are checked the same way as in `git-add-project`. A new GPG key is checked against the project's email.
 
 ```sh
 git-update-project Acme GitHub --email you@acme.example --name "Your Name"
@@ -180,10 +196,10 @@ git-update-project Acme GitHub --ssh-key none
 ### git-remove-project
 
 ```sh
-git-remove-project <context> <provider>
+git-remove-project [<context> <provider>]
 ```
 
-Stops using a project. It asks you to confirm, and the default is no. It then removes the project's profile file, its entry in `projects.yml`, its line in `project-includes`, and its generated `.envrc` and CLI wiring if it has any. It asks separately before deleting the `gh` or `glab` login store, because that holds live credentials.
+Stops using a project. With no arguments, in a terminal, it lists your projects to pick from. It asks you to confirm, and the default is no. It then removes the project's profile file, its entry in `projects.yml`, its line in `project-includes`, and its generated `.envrc` and CLI wiring if it has any. It asks separately before deleting the `gh` or `glab` login store, because that holds live credentials.
 
 It never deletes the project folder or the repositories inside it.
 
@@ -195,12 +211,13 @@ The profile file is deleted, so anything you added to it by hand goes too. Copy 
 git-list-projects
 ```
 
-Shows every project, with its email, signing key, CLI wiring and SSH key, and then the projects base.
+Shows every project, with its name, email, signing key, CLI wiring and SSH key, and then the projects base. The name is the project's own `user.name`, `(global)` when the project uses your global name, or `✗ none` when no name applies and git would refuse to commit.
 
 Columns are as wide as their longest value. When the table is wider than your terminal, each project is printed as a block instead, so long values such as noreply addresses don't wrap into the next column:
 
 ```text
 personal/github
+  name         (global)
   email        12345678+you@users.noreply.github.com
   signing key  0123456789ABCDEF
   cli          gh
@@ -219,7 +236,7 @@ Makes the disk match `projects.yml`. Use it after you edit `projects.yml` by han
 
 Without options, it creates any project folder and profile that is missing, rewires CLI contexts (including each credential helper), and rebuilds `project-includes` and the generated `.envrc` files. It does not rewrite the identity in a profile that already exists, and it never moves your repositories. It changes two things in an existing profile: it adds a `gpg.format` matching its signing key, when the profile has a key and no format; and for an SSH key with a recorded `signing_agent`, it rewrites the signer lines from that record, without asking any agent. Last, it puts the project block back at the end of `~/.gitconfig` if anything was appended after it.
 
-`--status` changes nothing. It shows, for each project, whether its folder, profile and SSH key file exist, the signing format and whether it matches the key, for an SSH key which agent signs and whether it is running, and for CLI contexts whether the config directory, `.envrc` and a stored login exist.
+`--status` changes nothing. It shows, for each project, whether its folder, profile and SSH key file exist, the signing format and whether it matches the key, for an SSH key which agent signs and whether it is running, and for CLI contexts whether the config directory, `.envrc` and a stored login exist. It flags a project where no name applies, because git refuses to commit there.
 
 ### git-projects-base
 

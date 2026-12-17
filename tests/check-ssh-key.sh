@@ -233,8 +233,8 @@ run_suite() { # <shell>
     # TAB-separated, titled <context>/<provider> when folded.
     run_driver "${sh}" 'workbench_table() { echo "TABLE $*"; cat; }; git-add-project Personal GitHub me@example.com --no-cli --ssh-key "~/.ssh/id_work" >/dev/null; git-list-projects'
     if grep -qx 'TABLE --title-columns 2' "${WORK}/out.log" \
-        && grep -q "^CONTEXT$(printf '\t')PROVIDER$(printf '\t')EMAIL$(printf '\t')SIGNING KEY$(printf '\t')CLI$(printf '\t')SSH KEY\$" "${WORK}/out.log" \
-        && grep -q "^Personal$(printf '\t')GitHub$(printf '\t')me@example.com$(printf '\t')(none)$(printf '\t')-$(printf '\t')~/.ssh/id_work\$" "${WORK}/out.log"; then
+        && grep -q "^CONTEXT$(printf '\t')PROVIDER$(printf '\t')NAME$(printf '\t')EMAIL$(printf '\t')SIGNING KEY$(printf '\t')CLI$(printf '\t')SSH KEY\$" "${WORK}/out.log" \
+        && grep -q "^Personal$(printf '\t')GitHub$(printf '\t')✗ none$(printf '\t')me@example.com$(printf '\t')(none)$(printf '\t')-$(printf '\t')~/.ssh/id_work\$" "${WORK}/out.log"; then
         ok "[${sh_name}] git-list-projects hands TAB-separated rows to workbench_table when core has it"
     else
         fail "[${sh_name}] git-list-projects does not use workbench_table as expected"; show

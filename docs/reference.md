@@ -10,9 +10,9 @@ Explained in [Projects](projects.md). All need `yq` version 4 except `git-projec
 
 | Function | Usage |
 |---|---|
-| `git-add-project` | `git-add-project <context> <provider> <email> [signing-key\|ssh] [name] [--no-cli] [--ssh-key <path>] [--signing-agent <auto\|1password\|bitwarden\|default\|socket>]` |
-| `git-update-project` | `git-update-project <context> <provider> [--email <e>] [--signing-key <k\|ssh>] [--signing-agent <a>] [--name <n>] [--ssh-key <path\|none>] [--cli <gh\|glab\|gt\|fj\|none>] [--cli-host <hostname>]` |
-| `git-remove-project` | `git-remove-project <context> <provider>` |
+| `git-add-project` | `git-add-project [<context> <provider> <email> [<signing-key>\|ssh\|gpg] [<name>]] [--email <e>] [--name <n>] [--signing-key <k\|ssh\|gpg>] [--ssh-key <path>] [--signing-agent <auto\|1password\|bitwarden\|default\|socket>] [--no-cli] [-h]` |
+| `git-update-project` | `git-update-project [<context> <provider>] [--email <e>] [--signing-key <k\|ssh\|gpg>] [--signing-agent <a>] [--name <n>] [--ssh-key <path\|none>] [--cli <gh\|glab\|gt\|fj\|none>] [--cli-host <hostname>] [-h]` |
+| `git-remove-project` | `git-remove-project [<context> <provider>]` |
 | `git-list-projects` | `git-list-projects` |
 | `git-sync-projects` | `git-sync-projects [--status]` |
 | `git-projects-base` | `git-projects-base` |

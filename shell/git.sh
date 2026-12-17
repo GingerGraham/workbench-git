@@ -2191,6 +2191,311 @@ _git_regenerate_envrc() {
     _git_update_cli_sentinel
 }
 
+# ── functions: project command input ─────────────────────────────────────────
+#
+# Validation and questions shared by git-add-project, git-update-project and
+# git-remove-project. Questions are asked only when _git_can_ask; with no
+# terminal the commands fail with a message instead.
+
+# _git_read_answer <prompt> <var> — reads one line from the terminal into
+# <var>. Unlike _read_prompt, returns 1 at end of input (Ctrl-D, a closed
+# terminal), so a question asked again can't loop forever.
+_git_read_answer() {
+    local _gra_value=""
+    printf '%s' "$1" >/dev/tty
+    if ! IFS= read -r _gra_value </dev/tty; then
+        printf '\n' >/dev/tty
+        return 1
+    fi
+    eval "$2=\${_gra_value}"
+}
+
+# _git_ask <var> <prompt> <default> <check> [optional]
+# Asks until <check> accepts the answer, then sets <var>. Enter takes
+# <default>, shown in brackets. With "optional" and no default, Enter sets
+# <var> to "" and returns 0. "q" or end of input gives up: returns 1 and
+# leaves <var> alone. <check> is called with the answer; its messages go to
+# stderr, so this works inside $(…).
+_git_ask() {
+    local _ga_var="$1" _ga_prompt="$2" _ga_default="$3" _ga_check="$4" _ga_optional="${5:-}"
+    local _ga_answer=""
+    while :; do
+        _ga_answer=""
+        _git_read_answer "${_ga_prompt}${_ga_default:+ [${_ga_default}]}: " _ga_answer || return 1
+        [[ -z "${_ga_answer}" ]] && _ga_answer="${_ga_default}"
+        case "${_ga_answer}" in
+            q|Q) return 1 ;;
+            '')
+                if [[ "${_ga_optional}" == "optional" ]]; then
+                    eval "${_ga_var}=''"
+                    return 0
+                fi
+                log_warn "An answer is needed here (q gives up)." >&2
+                continue ;;
+        esac
+        if "${_ga_check}" "${_ga_answer}" >&2; then
+            eval "${_ga_var}=\${_ga_answer}"
+            return 0
+        fi
+    done
+}
+
+# _git_looks_like_gpg_key <value> — 8, 16 or 40 hex digits, with or without
+# 0x: a key ID or fingerprint typed where something else was expected.
+_git_looks_like_gpg_key() {
+    local v="${1#0x}"
+    v="${v#0X}"
+    case "${v}" in
+        ''|*[!0123456789abcdefABCDEF]*) return 1 ;;
+    esac
+    case "${#v}" in
+        8|16|40) return 0 ;;
+    esac
+    return 1
+}
+
+# _git_email_ok <email> — one @, text on both sides, a dot inside the
+# domain, no spaces or control characters. Logs why when it refuses. A value
+# that looks like a GPG key gets its own message: the usual cause is an
+# email left out, which moves the key into the email's place.
+_git_email_ok() {
+    local value="$1" local_part domain
+    if [[ -z "${value}" ]]; then
+        log_error "email must not be empty"
+        return 1
+    fi
+    if _git_looks_like_gpg_key "${value}"; then
+        log_error "$(printf '%q' "${value}") looks like a GPG key ID, not an email. Did you leave the email out? The order is <context> <provider> <email> [signing-key] [name]."
+        return 1
+    fi
+    case "${value}" in
+        *[[:space:]]*|*[[:cntrl:]]*)
+            log_error "email $(printf '%q' "${value}") must not contain spaces or control characters"
+            return 1 ;;
+        *@*@*)
+            log_error "email $(printf '%q' "${value}") has more than one @"
+            return 1 ;;
+        *@*) ;;
+        *)
+            log_error "email $(printf '%q' "${value}") has no @"
+            return 1 ;;
+    esac
+    local_part="${value%@*}"
+    domain="${value#*@}"
+    if [[ -z "${local_part}" || -z "${domain}" ]]; then
+        log_error "email $(printf '%q' "${value}") needs text before and after the @"
+        return 1
+    fi
+    case "${domain}" in
+        .*|*.|*..*)
+            log_error "email $(printf '%q' "${value}"): the part after the @ is not a domain"
+            return 1 ;;
+        *.*) ;;
+        *)
+            log_error "email $(printf '%q' "${value}"): the part after the @ needs a dot, as in you@example.com"
+            return 1 ;;
+    esac
+    return 0
+}
+
+# _git_person_name_ok <name> — a user.name value: one line, no control
+# characters. Callers decide whether empty is allowed.
+_git_person_name_ok() {
+    case "$1" in
+        *[[:cntrl:]]*)
+            log_error "the name must be one line, with no control characters"
+            return 1 ;;
+    esac
+    return 0
+}
+
+_git_check_context()  { _git_name_ok context "$1"; }
+_git_check_provider() { _git_name_ok provider "$1"; }
+
+# _git_key_text_ok <key> — a typed or pasted signing key is one line.
+_git_key_text_ok() {
+    case "$1" in
+        *[[:cntrl:]]*)
+            log_error "a key is one line, with no control characters"
+            return 1 ;;
+    esac
+    return 0
+}
+
+_git_ssh_key_ok()         { _git_ssh_key_check "$(_git_ssh_key_expand "$1")"; }
+_git_ssh_key_or_none_ok() { [[ "$1" == "none" ]] || _git_ssh_key_ok "$1"; }
+
+# _git_global_name / _git_global_email — what git uses outside every
+# project: all config levels, includes followed, run from / so that no
+# includeIf gitdir: matches. Empty when unset.
+_git_global_name()  { git -C / config --includes --get user.name 2>/dev/null; }
+_git_global_email() { git -C / config --includes --get user.email 2>/dev/null; }
+
+# _git_account_name — the full name on this login account, offered only as
+# a default: getent's GECOS field on Linux, id -F on macOS.
+_git_account_name() {
+    local n=""
+    if command -v getent &>/dev/null; then
+        n="$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f5 | cut -d, -f1)"
+    elif [[ "$(uname -s)" == "Darwin" ]]; then
+        n="$(id -F 2>/dev/null)"
+    fi
+    printf '%s\n' "${n}"
+}
+
+# _git_context_field <context> <field> — <field> of the first project in
+# <context> (case ignored) that sets it; "" when none does.
+_git_context_field() {
+    local manifest; manifest="$(_git_manifest)"
+    [[ -f "${manifest}" ]] || return 0
+    CTX="$(_str_lower "$1")" FIELD="$2" \
+        yq '[.projects[] | select((.context | downcase) == env(CTX)) | .[env(FIELD)] | select(. != null and . != "")] | .[0] // ""' \
+        "${manifest}" 2>/dev/null
+}
+
+# Defaults offered when asking. The same Context usually means the same
+# email and name.
+_git_suggest_email() {
+    local v; v="$(_git_context_field "$1" email)"
+    [[ -z "${v}" ]] && v="$(_git_global_email)"
+    printf '%s\n' "${v}"
+}
+_git_suggest_name() {
+    local v; v="$(_git_context_field "$1" name)"
+    [[ -z "${v}" ]] && v="$(_git_account_name)"
+    printf '%s\n' "${v}"
+}
+
+# _git_existing_contexts — "Acme, personal": the Contexts in projects.yml.
+_git_existing_contexts() {
+    local manifest; manifest="$(_git_manifest)"
+    [[ -f "${manifest}" ]] || return 0
+    yq '[.projects[].context] | unique | join(", ")' "${manifest}" 2>/dev/null
+}
+
+# _git_profile_clash <context> <provider> — prints "<context>/<provider>"
+# of a project in projects.yml whose profile file name would be the same
+# (names that differ only in case, or in a space against a '-'). Prints
+# nothing when there is none. Call it after _git_manifest_project_exists:
+# it also matches the project itself.
+_git_profile_clash() {
+    local manifest want rows="" ctx prov
+    manifest="$(_git_manifest)"
+    [[ -f "${manifest}" ]] || return 0
+    want="$(_git_profile_name "$1" "$2")"
+    rows="$(yq '.projects[] | [.context, .provider] | @tsv' "${manifest}" 2>/dev/null)"
+    while IFS=$'\t' read -r ctx prov; do
+        [[ -z "${ctx}" ]] && continue
+        if [[ "$(_git_profile_name "${ctx}" "${prov}")" == "${want}" ]]; then
+            printf '%s/%s\n' "${ctx}" "${prov}"
+            return 0
+        fi
+    done <<< "${rows}"
+    return 0
+}
+
+# _git_key_keyword <key> — "ssh" and "gpg" in the signing-key position open
+# a picker and print the chosen key; anything else is printed as given.
+_git_key_keyword() {
+    case "${1:-}" in
+        ssh)
+            _git_pick_ssh_key ;;
+        gpg)
+            if ! command -v gpg &>/dev/null || ! declare -f gpg-pick-signing-key &>/dev/null; then
+                log_error "'gpg' as the signing key picks from your GPG keys, which needs gpg and an up-to-date workbench-gpg (wb add gpg, or wb update gpg). Pass the key ID instead." >&2
+                return 1
+            fi
+            if ! _git_can_ask; then
+                log_error "'gpg' as the signing key picks from a list, which needs a terminal. Pass the key ID instead; gpg-list-signing-keys lists them." >&2
+                return 1
+            fi
+            gpg-pick-signing-key ;;
+        *)
+            printf '%s\n' "${1:-}" ;;
+    esac
+}
+
+# _git_ask_signing_key [with-none] — the signing question for the guided
+# modes, as a list. Prints the key as entered or picked (not yet resolved to
+# a subkey), or nothing for "No signing". Returns 1 when the user gives up.
+# "with-none" offers "No signing" as the first row, and the default.
+_git_ask_signing_key() {
+    local offer="${1:-}" default_row="" choice="" key=""
+    [[ "${offer}" == "with-none" ]] && default_row=1
+    choice="$({
+        printf 'SIGNING\tCHOICE\n'
+        [[ "${offer}" == "with-none" ]] && printf 'No signing\tnone\n'
+        if command -v gpg &>/dev/null && declare -f gpg-pick-signing-key &>/dev/null; then
+            printf 'A GPG key from your keyring\tgpg\n'
+        fi
+        printf 'An SSH key: password manager agents, SSH_AUTH_SOCK, ~/.ssh\tssh\n'
+        printf 'Type or paste a key\ttype\n'
+    } | workbench_pick --prompt "Signing" --value-column 2 --hide-value \
+            ${default_row:+--default} ${default_row:+"${default_row}"})" || return 1
+    case "${choice}" in
+        none)
+            return 0 ;;
+        gpg|ssh)
+            _git_key_keyword "${choice}" ;;
+        type)
+            _git_ask key "Signing key: a GPG key ID or fingerprint, or an SSH public key" "" _git_key_text_ok || return 1
+            printf '%s\n' "${key}" ;;
+    esac
+}
+
+# _git_check_key_email <key> <email> — for a GPG key: when none of its user
+# IDs has <email>, warn (GitHub and GitLab show its commits as Unverified)
+# and, in a terminal, ask whether to use it anyway. Returns 1 when the
+# answer is no. Silent for SSH keys, and when gpg can't list the key.
+_git_check_key_email() {
+    local key="$1" email uids="" ans=""
+    email="$(_str_lower "$2")"
+    [[ "$(_git_signing_format "${key}")" == "openpgp" ]] || return 0
+    command -v gpg &>/dev/null || return 0
+    uids="$(gpg --list-keys --with-colons -- "${key}" 2>/dev/null | awk -F: '$1 == "uid" { print tolower($10) }')"
+    [[ -z "${uids}" ]] && return 0
+    if grep -qF -- "<${email}>" <<< "${uids}" || grep -qxF -- "${email}" <<< "${uids}"; then
+        return 0
+    fi
+    log_warn "No user ID on GPG key ${key} has ${email}, so GitHub and GitLab will show commits signed with it as Unverified. Add the email to the key (gpg --edit-key ${key}, then adduid), or use another key." >&2
+    _git_can_ask || return 0
+    _git_read_answer "Use this key anyway? [y/N]: " ans || return 1
+    case "$(_str_lower "${ans}")" in
+        y|yes) return 0 ;;
+    esac
+    return 1
+}
+
+# _git_key_short <key> — a signing key for one table cell: "none", a GPG
+# key ID as it is, an SSH key as "type comment".
+_git_key_short() {
+    case "${1:-}" in
+        '') echo "none" ;;
+        ssh-*|sk-ssh-*|sk-ecdsa-*|ecdsa-sha2-*) _git_ssh_key_summary "$1" ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+
+# _git_pick_project <prompt> — asks which project, and prints
+# "<context>/<provider>" (neither may contain '/'). Returns 1 when there are
+# no projects or the user gives up, 3 with no terminal (workbench_pick's
+# codes).
+_git_pick_project() {
+    local manifest rows="" chosen="" rc=0
+    manifest="$(_git_manifest)"
+    if [[ -f "${manifest}" ]]; then
+        rows="$(yq '.projects[] | [.context, .provider, .email, (.name // "-"), .context + "/" + .provider] | @tsv' "${manifest}" 2>/dev/null)"
+    fi
+    if [[ -z "${rows}" ]]; then
+        log_error "No projects yet — add one with git-add-project" >&2
+        return 1
+    fi
+    chosen="$({ printf 'CONTEXT\tPROVIDER\tEMAIL\tNAME\tID\n'; printf '%s\n' "${rows}"; } \
+        | workbench_pick --prompt "${1:-Project}" --value-column 5 --hide-value --title-columns 2)" || rc=$?
+    [[ ${rc} -eq 0 ]] || return "${rc}"
+    printf '%s\n' "${chosen}"
+}
+
 # ── functions: public project management ─────────────────────────────────────
 
 # Print the resolved projects base directory.
@@ -2240,11 +2545,18 @@ git-list-projects() {
 # git-list-projects' rows, TAB-separated, header first. Every cell has a
 # value ("-" or "(none)" when unset), so the column -t fallback, which
 # merges empty fields on some platforms, keeps the columns in line.
+# NAME is the project's own user.name; "(global)" when it has none and a
+# global name exists; "✗ none" when git would refuse to commit there. A
+# profile that exists is read, since that is what git uses; otherwise
+# projects.yml.
 _git_list_projects_rows() {
     local manifest="$1" count="$2"
-    local i cli host cli_col
-    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "CONTEXT" "PROVIDER" "EMAIL" "SIGNING KEY" "CLI" "SSH KEY"
+    local i cli host cli_col ctx prov name name_col profile_path global_name
+    global_name="$(_git_global_name)"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "CONTEXT" "PROVIDER" "NAME" "EMAIL" "SIGNING KEY" "CLI" "SSH KEY"
     for (( i=0; i<count; i++ )); do
+        ctx=$(yq  ".projects[${i}].context"          "${manifest}")
+        prov=$(yq ".projects[${i}].provider"         "${manifest}")
         cli=$(yq  ".projects[${i}].cli // \"\""      "${manifest}")
         host=$(yq ".projects[${i}].cli_host // \"\"" "${manifest}")
         if [[ -n "${cli}" && -n "${host}" ]]; then
@@ -2254,9 +2566,23 @@ _git_list_projects_rows() {
         else
             cli_col="-"
         fi
-        printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
-            "$(yq ".projects[${i}].context"              "${manifest}")" \
-            "$(yq ".projects[${i}].provider"             "${manifest}")" \
+        profile_path="${HOME}/.config/git/profiles/$(_git_profile_name "${ctx}" "${prov}").inc"
+        if [[ -f "${profile_path}" ]]; then
+            name="$(git config --file "${profile_path}" --get user.name 2>/dev/null)"
+        else
+            name="$(yq ".projects[${i}].name // \"\"" "${manifest}")"
+        fi
+        if [[ -n "${name}" ]]; then
+            name_col="${name}"
+        elif [[ -n "${global_name}" ]]; then
+            name_col="(global)"
+        else
+            name_col="✗ none"
+        fi
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+            "${ctx}" \
+            "${prov}" \
+            "${name_col}" \
             "$(yq ".projects[${i}].email"                "${manifest}")" \
             "$(yq ".projects[${i}].signing_key // \"\""  "${manifest}" | sed 's/^$/\(none\)/')" \
             "${cli_col}" \
@@ -2266,21 +2592,26 @@ _git_list_projects_rows() {
 
 # Add a new context/provider project.
 #
-# Usage: git-add-project <context> <provider> <email> [signing-key] [name] [--no-cli] [--ssh-key <path>]
+# Usage: git-add-project [<context> <provider> <email> [signing-key|ssh|gpg] [name]]
+#                        [--email <e>] [--name <n>] [--signing-key <k|ssh|gpg>]
+#                        [--ssh-key <path>] [--signing-agent <a>] [--no-cli]
 #
-# Creates the directory, profile .inc, updates the manifest and
-# project-includes. --ssh-key makes git over SSH inside the project use that
-# private key (core.sshCommand in the profile).
+# Bare, in a terminal: asks for every field, shows a summary and asks to
+# confirm. Some fields given, in a terminal: asks only for the ones missing
+# or invalid, and for a name when no name would apply. No terminal: never
+# asks; a missing or invalid field is an error. Creates the directory,
+# profile .inc, manifest entry and project-includes line. --ssh-key makes
+# git over SSH inside the project use that private key.
 #
 # When stdin is a TTY and --no-cli was not given, also offers to wire a
-# forge CLI for the new project (see _git_wire_project_cli). --no-cli skips
-# the prompt entirely for scripted use.
-#
+# forge CLI for the new project (see _git_wire_project_cli).
 git-add-project() {
     local no_cli=false ssh_key="" signing_agent="auto"
+    local opt_email="" opt_name="" opt_key="" set_email=false set_name=false set_key=false
     local -a positional=()
     while [[ $# -gt 0 ]]; do
         case "$1" in
+            -h|--help) _git_add_project_usage; return 0 ;;
             --no-cli) no_cli=true; shift ;;
             --signing-agent)
                 [[ -z "${2:-}" ]] && { log_error "--signing-agent requires a value (auto, 1password, bitwarden, default, or a socket path)"; return 1; }
@@ -2288,35 +2619,135 @@ git-add-project() {
             --ssh-key)
                 [[ -z "${2:-}" ]] && { log_error "--ssh-key requires a path"; return 1; }
                 ssh_key="$2"; shift 2 ;;
+            --email)
+                [[ -z "${2:-}" ]] && { log_error "--email requires a value"; return 1; }
+                opt_email="$2"; set_email=true; shift 2 ;;
+            --name)
+                [[ -z "${2:-}" ]] && { log_error "--name requires a value"; return 1; }
+                opt_name="$2"; set_name=true; shift 2 ;;
+            --signing-key)
+                [[ -z "${2:-}" ]] && { log_error "--signing-key requires a value (a key, ssh or gpg)"; return 1; }
+                opt_key="$2"; set_key=true; shift 2 ;;
+            -*)
+                log_error "Unknown option: $1 (git-add-project --help lists the options)"
+                return 1 ;;
             *) positional+=("$1"); shift ;;
         esac
     done
+    if [[ ${#positional[@]} -gt 5 ]]; then
+        log_error "Too many arguments: ${#positional[@]}, and at most 5 are used. Put quotes around a name with spaces: \"Your Name\"."
+        log_error "Usage: $(_git_add_project_usage_line)"
+        return 1
+    fi
     set -- "${positional[@]}"
 
     local context="${1:-}" provider="${2:-}" email="${3:-}"
     local signing_key="${4:-}" name="${5:-}"
 
-    if [[ -z "${context}" || -z "${provider}" || -z "${email}" ]]; then
-        log_error "Usage: git-add-project <context> <provider> <email> [signing-key|ssh] [name] [--no-cli] [--ssh-key <path>] [--signing-agent <auto|1password|bitwarden|default|socket>]"
-        log_error "Example: git-add-project Personal GitHub me@example.com"
-        log_error "Example: git-add-project Acme AzureDevOps me@acme.com GPGFINGERPRINT"
-        return 1
+    # A field given both ways is a mistake, not a choice.
+    if "${set_email}"; then
+        [[ -n "${email}" ]] && { log_error "Email given twice: '${email}' and --email '${opt_email}'"; return 1; }
+        email="${opt_email}"
     fi
-
-    # Both become part of a gitdir: pattern and of directory and file names.
-    _git_name_ok context "${context}" || return 1
-    _git_name_ok provider "${provider}" || return 1
+    if "${set_key}"; then
+        [[ -n "${signing_key}" ]] && { log_error "Signing key given twice: '${signing_key}' and --signing-key '${opt_key}'"; return 1; }
+        signing_key="${opt_key}"
+    fi
+    if "${set_name}"; then
+        [[ -n "${name}" ]] && { log_error "Name given twice: '${name}' and --name '${opt_name}'"; return 1; }
+        name="${opt_name}"
+    fi
 
     _git_require_yq || return 1
 
-    # "ssh" as the key picks one from the SSH keys workbench-git can see.
-    # Resolve a master key to its [S] signing subkey when workbench-gpg is
-    # loaded (soft dependency — see _git_resolve_signing_key).
-    if [[ "${signing_key}" == "ssh" ]]; then
-        signing_key="$(_git_pick_ssh_key)" || return 1
+    # Checked first, before any question and before anything is created: it
+    # is in every includeIf pattern.
+    local base; base="$(git-projects-base)"
+    _git_projects_base_ok "${base}" || return 1
+
+    local ask=false guided=false
+    _git_can_ask && ask=true
+    [[ -z "${context}${provider}${email}" ]] && guided=true
+
+    # No terminal: everything has to be right as given.
+    if ! "${ask}"; then
+        _git_add_project_check_args "${context}" "${provider}" "${email}" "${name}" || return 1
+    fi
+
+    if "${guided}"; then
+        printf '\nAdd a git project: who you are in the repositories under one Context and Provider. q gives up.\n\n'
+    fi
+
+    # ── Context and Provider ─────────────────────────────────────────────────
+    local hint=""
+    if "${ask}" && { [[ -z "${context}" ]] || ! _git_name_ok context "${context}"; }; then
+        hint="$(_git_existing_contexts)"
+        _git_ask context "Context, who the work is for${hint:+ (you have: ${hint})}" "" _git_check_context \
+            || { log_info "Nothing changed."; return 1; }
+    fi
+    if "${ask}" && { [[ -z "${provider}" ]] || ! _git_name_ok provider "${provider}"; }; then
+        _git_ask provider "Provider, where the code is hosted (GitHub, GitLab, Gitea, Forgejo, Codeberg, AzureDevOps, ...)" "" _git_check_provider \
+            || { log_info "Nothing changed."; return 1; }
+    fi
+
+    # Checked now, before any more questions.
+    if _git_manifest_project_exists "${context}" "${provider}"; then
+        log_warn "Project ${context}/${provider} is already configured."
+        log_warn "Use git-update-project to modify it."
+        return 0
+    fi
+    local clash; clash="$(_git_profile_clash "${context}" "${provider}")"
+    if [[ -n "${clash}" ]]; then
+        log_error "${context}/${provider} would share a profile file with ${clash}: names that differ only in case, or in a space against a '-', use the same file. Use ${clash}, or choose another name."
+        return 1
+    fi
+
+    # ── Email ───────────────────────────────────────────────────────────────
+    if "${ask}" && { [[ -z "${email}" ]] || ! _git_email_ok "${email}"; }; then
+        _git_ask email "Email for commits in ${context}/${provider}" "$(_git_suggest_email "${context}")" _git_email_ok \
+            || { log_info "Nothing changed."; return 1; }
+    fi
+
+    # ── Name ────────────────────────────────────────────────────────────────
+    # Without a name of its own, a project uses the global one. With neither,
+    # git refuses to commit.
+    local global_name; global_name="$(_git_global_name)"
+    local name_bad=false
+    if [[ -n "${name}" ]] && ! _git_person_name_ok "${name}"; then
+        name_bad=true
+        name=""
+    fi
+    if "${ask}" && [[ -z "${name}" ]]; then
+        if [[ -z "${global_name}" ]]; then
+            log_warn "You have no global user.name, so git would refuse to commit in ${context}/${provider} without a name here."
+            _git_ask name "Name for commits in ${context}/${provider}" "$(_git_suggest_name "${context}")" _git_person_name_ok \
+                || { log_info "Nothing changed."; return 1; }
+        elif "${guided}" || "${name_bad}"; then
+            _git_ask name "Name for commits in ${context}/${provider} (Enter keeps your global name, ${global_name})" "" _git_person_name_ok optional \
+                || { log_info "Nothing changed."; return 1; }
+        fi
+    fi
+
+    # ── Signing key ─────────────────────────────────────────────────────────
+    # "ssh" and "gpg" pick from a list. A GPG master key resolves to its [S]
+    # signing subkey when workbench-gpg is loaded (_git_resolve_signing_key).
+    # In the walkthrough, giving up on the signing question means no key.
+    if [[ -n "${signing_key}" ]]; then
+        signing_key="$(_git_key_keyword "${signing_key}")" || return 1
+    elif "${guided}"; then
+        signing_key="$(_git_ask_signing_key with-none)" || signing_key=""
     fi
     if [[ -n "${signing_key}" ]]; then
         signing_key="$(_git_resolve_signing_key "${signing_key}")" || return 1
+        if ! _git_check_key_email "${signing_key}" "${email}"; then
+            if "${guided}"; then
+                log_info "No signing key set. Add one later: git-update-project ${context} ${provider} --signing-key <key>"
+                signing_key=""
+            else
+                log_info "Nothing changed."
+                return 1
+            fi
+        fi
     fi
     # For an SSH key, which agent signs: resolved once, here, and stored.
     local resolved_agent=""
@@ -2324,24 +2755,30 @@ git-add-project() {
         resolved_agent="$(_git_ssh_signer_resolve "${signing_key}" "${signing_agent}")" || return 1
     fi
 
+    # ── SSH key for git over SSH ────────────────────────────────────────────
     if [[ -n "${ssh_key}" ]]; then
         _git_ssh_key_check "$(_git_ssh_key_expand "${ssh_key}")" || return 1
+    elif "${guided}"; then
+        _git_ask ssh_key "Private key for git over SSH in this project, such as ~/.ssh/id_acme (Enter for none)" "" _git_ssh_key_ok optional \
+            || { log_info "Nothing changed."; return 1; }
     fi
 
+    local confirm=""
+    if "${guided}"; then
+        _git_add_project_summary "${context}" "${provider}" "${base}" "${email}" "${name}" \
+            "${global_name}" "${signing_key}" "${resolved_agent}" "${ssh_key}"
+        _git_read_answer "Create this project? [Y/n]: " confirm || confirm="n"
+        case "$(_str_lower "${confirm}")" in
+            n|no) log_info "Nothing changed."; return 1 ;;
+        esac
+    fi
+
+    # ── Create ──────────────────────────────────────────────────────────────
     _git_manifest_ensure || return 1
-
-    # Checked before anything is created: it is in every includeIf pattern.
-    _git_projects_base_ok "$(git-projects-base)" || return 1
-
-    if _git_manifest_project_exists "${context}" "${provider}"; then
-        log_warn "Project ${context}/${provider} is already configured."
-        log_warn "Use git-update-project to modify it."
-        return 0
-    fi
 
     local profile_name; profile_name="$(_git_profile_name "${context}" "${provider}")"
     local profile_path="${HOME}/.config/git/profiles/${profile_name}.inc"
-    local project_dir; project_dir="$(git-projects-base)/${context}/${provider}"
+    local project_dir="${base}/${context}/${provider}"
 
     mkdir -p "${project_dir}"
     log_info "Directory: ${project_dir}"
@@ -2351,6 +2788,7 @@ git-add-project() {
         log_info "Profile:   ${profile_path}"
     else
         log_warn "Profile already exists (not overwritten): ${profile_path}"
+        _git_profile_differences "${profile_path}" "${context}" "${provider}" "${email}" "${name}" "${signing_key}"
     fi
 
     _git_manifest_add "${context}" "${provider}" "${email}" "${signing_key}" "${name}" "${ssh_key}"
@@ -2360,7 +2798,7 @@ git-add-project() {
     _git_regenerate_includes
     _git_settle_layers
 
-    log_info "Done: ${context}/${provider} → ${email}"
+    _git_add_project_done "${context}" "${provider}" "${email}" "${name}" "${global_name}" "${profile_path}"
 
     # ── CLI wiring (interactive only) ────────────────────────────────────────
     if [[ "${no_cli}" != true && -t 0 ]]; then
@@ -2405,6 +2843,143 @@ git-add-project() {
 
 CLIEOF
         fi
+    fi
+}
+
+# _git_add_project_usage_line — the one-line usage, for error messages.
+_git_add_project_usage_line() {
+    printf '%s\n' "git-add-project [<context> <provider> <email> [<signing-key>|ssh|gpg] [<name>]] [--email <e>] [--name <n>] [--signing-key <k>] [--ssh-key <path>] [--signing-agent <a>] [--no-cli]"
+}
+
+_git_add_project_usage() {
+    command cat <<'EOF'
+Usage: git-add-project [<context> <provider> <email> [<signing-key>|ssh|gpg] [<name>]] [options]
+
+Adds a project: who you are (email, name, signing key) in the repositories
+under <projects base>/<context>/<provider>/.
+
+Run it with no arguments to be asked for each field. Give some of them and
+it asks only for what is missing. Without a terminal it never asks.
+
+Options:
+  --email <email>          the project's email (the same as the third argument)
+  --name <name>            user.name in this project; leave it out to use your
+                           global name
+  --signing-key <key>      a GPG key ID or fingerprint, an SSH public key in
+                           quotes, ssh to pick an SSH key, or gpg to pick a GPG key
+  --signing-agent <agent>  which agent signs with an SSH key: auto (default),
+                           1password, bitwarden, default, or a socket path
+  --ssh-key <path>         the private key git over SSH uses in this project
+  --no-cli                 don't offer to set up a forge CLI for the project
+  -h, --help               show this help
+
+Examples:
+  git-add-project
+  git-add-project Acme GitHub
+  git-add-project Personal GitHub me@example.com gpg "Your Name"
+  git-add-project Acme AzureDevOps --email me@acme.example --signing-key 0xABCD1234EF567890 --no-cli
+EOF
+}
+
+# _git_add_project_check_args <context> <provider> <email> <name>
+# With no terminal: reports every missing or invalid field, then the usage.
+_git_add_project_check_args() {
+    local context="$1" provider="$2" email="$3" name="$4" bad=false
+    if [[ -z "${context}" ]]; then
+        log_error "Missing: the context"
+        bad=true
+    elif ! _git_name_ok context "${context}"; then
+        bad=true
+    fi
+    if [[ -z "${provider}" ]]; then
+        log_error "Missing: the provider"
+        bad=true
+    elif ! _git_name_ok provider "${provider}"; then
+        bad=true
+    fi
+    if [[ -z "${email}" ]]; then
+        log_error "Missing: the email"
+        bad=true
+    elif ! _git_email_ok "${email}"; then
+        bad=true
+    fi
+    if [[ -n "${name}" ]] && ! _git_person_name_ok "${name}"; then
+        bad=true
+    fi
+    "${bad}" || return 0
+    log_error "Usage: $(_git_add_project_usage_line)"
+    log_error "In a terminal, git-add-project asks for what is missing. git-add-project --help explains each option."
+    return 1
+}
+
+# _git_add_project_summary <context> <provider> <base> <email> <name>
+#                          <global-name> <key> <agent> <ssh-key>
+# What the walkthrough is about to create, before it asks to confirm.
+_git_add_project_summary() {
+    local context="$1" provider="$2" base="$3" email="$4" name="$5" global_name="$6"
+    local key="$7" agent="$8" ssh_key="$9" name_line key_line
+    if [[ -n "${name}" ]]; then
+        name_line="${name}"
+    elif [[ -n "${global_name}" ]]; then
+        name_line="${global_name} (your global name)"
+    else
+        name_line="none: git will refuse to commit"
+    fi
+    if [[ -z "${key}" ]]; then
+        key_line="none (commits are not signed)"
+    elif [[ "$(_git_signing_format "${key}")" == "ssh" ]]; then
+        key_line="SSH $(_git_key_short "${key}"), signed through $(_git_ssh_agent_label "${agent}")"
+    else
+        key_line="GPG ${key}"
+    fi
+    printf '\n  Project:  %s/%s\n'   "${context}" "${provider}"
+    printf '  Folder:   %s/%s/%s\n'  "${base}" "${context}" "${provider}"
+    printf '  Email:    %s\n'        "${email}"
+    printf '  Name:     %s\n'        "${name_line}"
+    printf '  Signing:  %s\n'        "${key_line}"
+    printf '  SSH key:  %s\n\n'      "${ssh_key:-none}"
+}
+
+# _git_profile_differences <profile> <context> <provider> <email> <name> <key>
+# git-add-project keeps a profile that is already there, while projects.yml
+# records the new values. Say which values in the profile differ.
+_git_profile_differences() {
+    local profile_path="$1" context="$2" provider="$3" email="$4" name="$5" key="$6"
+    local have="" differs=false
+    have="$(git config --file "${profile_path}" --get user.email 2>/dev/null)"
+    if [[ "${have}" != "${email}" ]]; then
+        log_warn "  Its email is ${have:-not set}, not ${email}."
+        differs=true
+    fi
+    have="$(git config --file "${profile_path}" --get user.name 2>/dev/null)"
+    if [[ -n "${name}" && "${have}" != "${name}" ]]; then
+        log_warn "  Its name is ${have:-not set}, not ${name}."
+        differs=true
+    fi
+    have="$(git config --file "${profile_path}" --get user.signingkey 2>/dev/null)"
+    if [[ -n "${key}" && "${have}" != "${key}" ]]; then
+        log_warn "  Its signing key is ${have:-not set}, not the one given."
+        differs=true
+    fi
+    if "${differs}"; then
+        log_warn "  git uses the profile. To change it: git-update-project ${context} ${provider} --email/--name/--signing-key"
+    fi
+    return 0
+}
+
+# _git_add_project_done <context> <provider> <email> <name> <global-name> <profile>
+# git-add-project's last line: whose name and email commits will carry.
+_git_add_project_done() {
+    local context="$1" provider="$2" email="$3" name="$4" global_name="$5" profile_path="$6"
+    # A profile kept from before may set a name of its own.
+    [[ -z "${name}" ]] && name="$(git config --file "${profile_path}" --get user.name 2>/dev/null)"
+    if [[ -n "${name}" ]]; then
+        log_info "Done: ${context}/${provider} → ${name} <${email}>"
+    elif [[ -n "${global_name}" ]]; then
+        log_info "Done: ${context}/${provider} → ${global_name} <${email}> (your global name)"
+    else
+        log_info "Done: ${context}/${provider} → <${email}>"
+        log_warn "No name applies in ${context}/${provider}, so git will refuse to commit there. Set one for the project: git-update-project ${context} ${provider} --name \"Your Name\". Or set your global name: git-setup-identity."
     fi
 }
 
@@ -2539,8 +3114,20 @@ git-remove-project-cli() {
 #                            [--cli <gh|glab|gt|fj|none>] [--cli-host <hostname>]
 #
 git-update-project() {
+    case "${1:-}" in
+        -h|--help) _git_update_project_usage; return 0 ;;
+    esac
     local context="${1:-}" provider="${2:-}"
     shift 2 2>/dev/null || true
+
+    # Bare, in a terminal: pick the project from a list.
+    local picked=""
+    if [[ -z "${context}" ]] && _git_can_ask; then
+        _git_require_yq || return 1
+        picked="$(_git_pick_project "Project to change")" || return 1
+        context="${picked%%/*}"
+        provider="${picked#*/}"
+    fi
 
     if [[ -z "${context}" || -z "${provider}" ]]; then
         log_error "Usage: git-update-project <context> <provider> [--email <e>] [--signing-key <k|ssh>] [--signing-agent <auto|1password|bitwarden|default|socket>] [--name <n>] [--ssh-key <path|none>] [--cli <$(_git_cli_choices '|')|none>] [--cli-host <hostname>]"
@@ -2554,24 +3141,25 @@ git-update-project() {
         return 1
     fi
 
+    # No options, in a terminal: choose what to change from a menu. It runs
+    # this function again with the options chosen.
+    if [[ $# -eq 0 ]] && _git_can_ask; then
+        _git_update_project_guided "${context}" "${provider}"
+        return $?
+    fi
+
     local profile_name; profile_name="$(_git_profile_name "${context}" "${provider}")"
     local profile_path="${HOME}/.config/git/profiles/${profile_name}.inc"
 
     if [[ ! -f "${profile_path}" ]]; then
         log_warn "Profile missing — recreating from manifest."
-        local manifest; manifest="$(_git_manifest)"
-        local cur_email cur_key cur_ssh_key cur_agent
-        cur_email=$(CTX="${context}" PROV="${provider}" \
-            yq '.projects[] | select(.context == env(CTX) and .provider == env(PROV)) | .email' \
-            "${manifest}")
-        cur_key=$(CTX="${context}" PROV="${provider}" \
-            yq '.projects[] | select(.context == env(CTX) and .provider == env(PROV)) | .signing_key // ""' \
-            "${manifest}")
-        cur_ssh_key=$(CTX="${context}" PROV="${provider}" \
-            yq '.projects[] | select(.context == env(CTX) and .provider == env(PROV)) | .ssh_key // ""' \
-            "${manifest}")
+        local cur_email cur_key cur_ssh_key cur_agent cur_name
+        cur_email="$(_git_manifest_field "${context}" "${provider}" email)"
+        cur_key="$(_git_manifest_field "${context}" "${provider}" signing_key)"
+        cur_ssh_key="$(_git_manifest_field "${context}" "${provider}" ssh_key)"
         cur_agent="$(_git_manifest_field "${context}" "${provider}" signing_agent)"
-        _git_write_profile "${profile_path}" "${cur_email}" "${cur_key}" "" "${cur_ssh_key}" "${cur_agent}"
+        cur_name="$(_git_manifest_field "${context}" "${provider}" name)"
+        _git_write_profile "${profile_path}" "${cur_email}" "${cur_key}" "${cur_name}" "${cur_ssh_key}" "${cur_agent}"
     fi
 
     local updated=false
@@ -2583,8 +3171,11 @@ git-update-project() {
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
+            -h|--help)
+                _git_update_project_usage; return 0 ;;
             --email)
                 [[ -z "${2:-}" ]] && { log_error "--email requires a value"; return 1; }
+                _git_email_ok "${2}" || return 1
                 git config --file "${profile_path}" user.email "${2}"
                 _git_manifest_update_field "${context}" "${provider}" email "${2}"
                 log_info "Updated email → ${2}"
@@ -2600,6 +3191,7 @@ git-update-project() {
                 signing_changed=true; updated=true; shift 2 ;;
             --name)
                 [[ -z "${2:-}" ]] && { log_error "--name requires a value"; return 1; }
+                _git_person_name_ok "${2}" || return 1
                 git config --file "${profile_path}" user.name "${2}"
                 _git_manifest_update_field "${context}" "${provider}" name "${2}"
                 log_info "Updated name → ${2}"
@@ -2662,7 +3254,7 @@ git-update-project() {
                 fi
                 updated=true; shift 2 ;;
             *)
-                log_error "Unknown option: $1  (valid: --email, --signing-key, --signing-agent, --name, --ssh-key, --cli, --cli-host)"
+                log_error "Unknown option: $1  (valid: --email, --signing-key, --signing-agent, --name, --ssh-key, --cli, --cli-host; git-update-project --help explains them)"
                 return 1 ;;
         esac
     done
@@ -2686,10 +3278,12 @@ _git_update_project_signing() {
     local context="$1" provider="$2" profile_path="$3" new_key="$4" new_agent="$5"
     local key agent=""
     if [[ -n "${new_key}" ]]; then
-        if [[ "${new_key}" == "ssh" ]]; then
-            new_key="$(_git_pick_ssh_key)" || return 1
-        fi
+        new_key="$(_git_key_keyword "${new_key}")" || return 1
         key="$(_git_resolve_signing_key "${new_key}")" || return 1
+        if ! _git_check_key_email "${key}" "$(_git_manifest_field "${context}" "${provider}" email)"; then
+            log_info "Signing key not changed."
+            return 1
+        fi
     else
         key="$(_git_manifest_field "${context}" "${provider}" signing_key)"
         if [[ -z "${key}" || "$(_git_signing_format "${key}")" != "ssh" ]]; then
@@ -2717,15 +3311,123 @@ _git_update_project_signing() {
     _git_regenerate_allowed_signers
 }
 
+# _git_update_project_guided <context> <provider>
+# git-update-project with no options, in a terminal: a menu of the fields,
+# each asked with its current value. Apply runs git-update-project with the
+# options chosen, so every change goes through the same code as the options.
+# q at the menu gives up and changes nothing.
+_git_update_project_guided() {
+    local context="$1" provider="$2"
+    local -a args=()
+    local email name key ssh_key cli choice="" value="" pending=""
+    email="$(_git_manifest_field "${context}" "${provider}" email)"
+    name="$(_git_manifest_field "${context}" "${provider}" name)"
+    key="$(_git_manifest_field "${context}" "${provider}" signing_key)"
+    ssh_key="$(_git_manifest_field "${context}" "${provider}" ssh_key)"
+    cli="$(_git_manifest_field "${context}" "${provider}" cli)"
+
+    while :; do
+        choice="$({
+            printf 'FIELD\tNOW\tKEY\n'
+            printf 'Email\t%s\temail\n'       "${email}"
+            printf 'Name\t%s\tname\n'         "${name:-(global)}"
+            printf 'Signing key\t%s\tkey\n'   "$(_git_key_short "${key}")"
+            printf 'SSH key\t%s\tssh\n'       "${ssh_key:-none}"
+            printf 'Forge CLI\t%s\tcli\n'     "${cli:-none}"
+            printf 'Apply\t%s\tapply\n'       "${pending:-nothing chosen}"
+        } | workbench_pick --prompt "Change ${context}/${provider}" --value-column 3 --hide-value --default 6)" || {
+            log_info "Nothing changed."
+            return 1
+        }
+        value=""
+        case "${choice}" in
+            email)
+                _git_ask value "Email" "${email}" _git_email_ok || continue
+                args+=(--email "${value}")
+                email="${value}" ;;
+            name)
+                _git_ask value "Name" "${name}" _git_person_name_ok || continue
+                args+=(--name "${value}")
+                name="${value}" ;;
+            key)
+                value="$(_git_ask_signing_key)" || continue
+                [[ -z "${value}" ]] && continue
+                args+=(--signing-key "${value}")
+                key="${value}" ;;
+            ssh)
+                _git_ask value "Private key for git over SSH, or none" "${ssh_key}" _git_ssh_key_or_none_ok || continue
+                args+=(--ssh-key "${value}")
+                [[ "${value}" == "none" ]] && value=""
+                ssh_key="${value}" ;;
+            cli)
+                value="$({ printf 'CLI\n'; _git_cli_list | tr ' ' '\n'; printf 'none\n'; } \
+                    | workbench_pick --prompt "Forge CLI")" || continue
+                args+=(--cli "${value}")
+                [[ "${value}" == "none" ]] && value=""
+                cli="${value}" ;;
+            apply)
+                break ;;
+        esac
+        case ", ${pending}, " in
+            *", ${choice}, "*) ;;
+            *) pending="${pending:+${pending}, }${choice}" ;;
+        esac
+    done
+
+    if [[ ${#args[@]} -eq 0 ]]; then
+        log_info "Nothing changed."
+        return 0
+    fi
+    git-update-project "${context}" "${provider}" "${args[@]}"
+}
+
+_git_update_project_usage() {
+    command cat <<EOF
+Usage: git-update-project [<context> <provider>] [options]
+
+Changes a project. Run it with no arguments to pick the project from a
+list, or with only <context> <provider> to choose what to change from a
+menu. Both need a terminal.
+
+Options:
+  --email <email>            the project's email
+  --name <name>              user.name in this project
+  --signing-key <key>        a GPG key ID or fingerprint, an SSH public key in
+                             quotes, ssh to pick an SSH key, or gpg to pick a GPG key
+  --signing-agent <agent>    which agent signs with the SSH key: auto,
+                             1password, bitwarden, default, or a socket path
+  --ssh-key <path|none>      the private key git over SSH uses here, or none
+  --cli <$(_git_cli_choices '|')|none>    the forge CLI wired to this project
+  --cli-host <hostname>      that CLI's host, when it isn't the default
+  -h, --help                 show this help
+EOF
+}
+
 # Remove a project from config. Does NOT delete the directory or repos.
 #
-# Usage: git-remove-project <context> <provider>
+# Usage: git-remove-project [<context> <provider>]
 #
 git-remove-project() {
+    case "${1:-}" in
+        -h|--help)
+            printf '%s\n' "Usage: git-remove-project [<context> <provider>]" \
+                "Stops using a project; its folder and repositories are kept. Run it with no" \
+                "arguments to pick the project from a list (needs a terminal). Asks to confirm."
+            return 0 ;;
+    esac
     local context="${1:-}" provider="${2:-}"
 
+    # Bare, in a terminal: pick the project from a list.
+    local picked=""
+    if [[ -z "${context}" ]] && _git_can_ask; then
+        _git_require_yq || return 1
+        picked="$(_git_pick_project "Project to remove")" || return 1
+        context="${picked%%/*}"
+        provider="${picked#*/}"
+    fi
+
     if [[ -z "${context}" || -z "${provider}" ]]; then
-        log_error "Usage: git-remove-project <context> <provider>"
+        log_error "Usage: git-remove-project [<context> <provider>]"
         return 1
     fi
 
@@ -2794,7 +3496,8 @@ git-sync-projects() {
         local i
         local ctx prov profile_name project_dir profile_path dir_s prof_s
         local cli host cli_dir envrc_path cli_dir_s envrc_s auth_s ssh_key ssh_key_s signing_s
-        local adopt_hint candidate
+        local adopt_hint candidate global_name
+        global_name="$(_git_global_name)"
         for (( i=0; i<count; i++ )); do
             ctx=$(yq   ".projects[${i}].context"  "${manifest}")
             prov=$(yq  ".projects[${i}].provider" "${manifest}")
@@ -2808,6 +3511,12 @@ git-sync-projects() {
             [[ -f "${profile_path}" ]] && prof_s="✓" || prof_s="✗ missing"
             printf '  %-20s %-20s  dir: %-12s  profile: %s\n' \
                 "${ctx}" "${prov}" "${dir_s}" "${prof_s}"
+
+            if [[ -f "${profile_path}" && -z "${global_name}" \
+                && -z "$(git config --file "${profile_path}" --get user.name 2>/dev/null)" ]]; then
+                printf '  %-20s %-20s  name: %s\n' "" "" \
+                    "✗ none, so git refuses to commit here: git-update-project ${ctx} ${prov} --name \"Your Name\", or git-setup-identity"
+            fi
 
             if [[ -n "${ssh_key}" ]]; then
                 [[ -f "$(_git_ssh_key_expand "${ssh_key}")" ]] && ssh_key_s="✓" || ssh_key_s="✗ missing"
