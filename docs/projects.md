@@ -86,7 +86,7 @@ git-add-project Acme AzureDevOps you@acme.example
 
 Or run `git-add-project` with no arguments and answer the questions.
 
-Each command creates the folder, writes the profile, records the project in `projects.yml` and rebuilds `project-includes`. In a terminal, `git-add-project` then offers to set up a forge CLI (`gh`, `glab`, `gt` or `fj`) for the project. [CLI contexts](cli-contexts.md) covers that. Answer `n` for now.
+Each command creates the folder, writes the profile, records the project in `projects.yml` and rebuilds `project-includes`. It also writes the project's `.envrc`, which tells other modules which Context you are in; see [the `.envrc` in CLI contexts](cli-contexts.md#use-workbench-context). In a terminal, `git-add-project` then offers to set up a forge CLI (`gh`, `glab`, `gt` or `fj`) for the project. [CLI contexts](cli-contexts.md) covers that. Answer `n` for now.
 
 Check that both exist:
 

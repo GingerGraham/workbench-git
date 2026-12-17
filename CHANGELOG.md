@@ -4,6 +4,26 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **Every project gets a generated `.envrc` that calls `use workbench_context
+  <context>`**, so other modules can follow the Context you are in. It exports
+  `WORKBENCH_CONTEXT` and runs each hook another module defines in
+  `~/.config/direnv/lib/`, in name order; a hook that fails is reported and the
+  others still run. It does nothing until a module adds a hook;
+  [Claude Contexts](https://github.com/GingerGraham/workbench-ai/blob/main/docs/claude-contexts.md) in workbench-ai is the first. A project with a CLI keeps
+  its `use git_context` line first. A project without a CLI gets the file too,
+  but a hand-written `.envrc` there is left as it is, and the sync tells you
+  the line to add. Run `git-sync-projects` to write them.
+
+### Changed
+
+- **Removing a project's CLI rewrites its `.envrc` instead of deleting it**, so
+  the Context line stays.
+- **A machine without direnv is warned only for projects that have a CLI.**
+  Every project has an `.envrc` now, and a warning for each on every sync would
+  be noise.
+
 ## [1.8.0] - 2026-12-17
 
 ### Added

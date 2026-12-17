@@ -95,3 +95,28 @@ use_git_context() {
             ;;
     esac
 }
+
+# use workbench_context <context-slug>
+# Written into every generated .envrc, after any `use git_context` line and
+# before .envrc.local is sourced. Exports WORKBENCH_CONTEXT, then runs each
+# _wb_context_hook_<name> function that another module's file in this
+# directory defines, in name order, passing the slug. A hook that fails is
+# reported, and the others still run. workbench-ai is the first module to
+# add one (Claude Contexts; workbench-core docs/decisions-log.md).
+use_workbench_context() {
+    local ctx="${1:-}" hooks hook
+    case "${ctx}" in
+        ''|*[!a-z0-9._-]*)
+            log_error "use workbench_context: usage: use workbench_context <context> (a-z 0-9 . _ -)"
+            return 1
+            ;;
+    esac
+    export WORKBENCH_CONTEXT="${ctx}"
+    # declare -F: direnv evaluates in bash, never zsh. awk variable names
+    # avoid gawk keywords (no `func`).
+    hooks="$(declare -F | awk '{ print $3 }' | grep '^_wb_context_hook_' | sort)"
+    # shellcheck disable=SC2086  # function names: one word each
+    for hook in ${hooks}; do
+        "${hook}" "${ctx}" || log_error "use workbench_context: ${hook} failed for '${ctx}'"
+    done
+}

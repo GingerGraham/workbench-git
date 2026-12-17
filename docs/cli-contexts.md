@@ -49,11 +49,14 @@ The generated `.envrc` is short:
 # Regenerate: git-sync-projects   |   Add a project: git-add-project
 
 use git_context gh acme
+use workbench_context acme
 
 source_env_if_exists .envrc.local
 ```
 
 `use git_context` is a direnv function that workbench-git installs in `~/.config/direnv/lib/`. A project on a self-hosted forge adds the host as a last word, which also sets the host variable in the table above.
+
+<a id="use-workbench-context"></a>Every project's `.envrc` calls `use workbench_context <context>`, with or without a CLI, so other modules can follow the Context. It exports `WORKBENCH_CONTEXT` and runs the hook that each other module defines in `~/.config/direnv/lib/`. It does nothing until a module uses it; [Claude Contexts](https://github.com/GingerGraham/workbench-ai/blob/main/docs/claude-contexts.md), in workbench-ai, is the first. A project without a CLI has only the `use workbench_context` line.
 
 Put your own additions in `.envrc.local` in the same folder. workbench-git never changes it, and the generated `.envrc` loads it when it exists. direnv only asks you to trust the top `.envrc`. Once that file is allowed, whatever `.envrc.local` contains runs too, so treat it like any script you run.
 
@@ -163,7 +166,7 @@ Changes a project's CLI wiring. The other options of this command are on the [Pr
 git-remove-project-cli <context> <provider>
 ```
 
-Removes the wiring from a project: the credential helper, the generated `.envrc` and the `cli` entries in `projects.yml`. It does not delete the project folder, the profile or any repository. A `.envrc` that you wrote yourself, or edited so that it no longer starts with the generated marker, is left alone.
+Removes the wiring from a project: the credential helper, the `use git_context` line of the generated `.envrc` (the file stays, for `use workbench_context`) and the `cli` entries in `projects.yml`. It does not delete the project folder, the profile or any repository. A `.envrc` that you wrote yourself, or edited so that it no longer starts with the generated marker, is left alone.
 
 It then asks whether to delete the config directory, which holds live credentials. The default is no.
 
@@ -206,7 +209,7 @@ GITHUB_PERSONAL_ACCESS_TOKEN="$(gh auth token)" <tool>
 | Path | Who owns it | Notes |
 |---|---|---|
 | `~/.config/git/<cli>/<context>/` | The CLI owns the contents | workbench-git creates the folder, mode 700. Only `git-remove-project-cli` offers to delete it. |
-| `<projects base>/<context>/<provider>/.envrc` | workbench-git | Generated for each project with a CLI. Rewritten on every sync. |
+| `<projects base>/<context>/<provider>/.envrc` | workbench-git | Generated for every project. Rewritten on every sync. A project without a CLI keeps an `.envrc` of your own. |
 | `<projects base>/<context>/<provider>/.envrc.local` | You | Never touched. |
 | the `credential` lines in the project's profile | workbench-git | Written and removed with the wiring. |
 | `~/.local/share/workbench/modules/git/files/shims/fj` | workbench-git | The `fj` command described above. Replaced on every update, and removed with the module. |
