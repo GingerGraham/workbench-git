@@ -323,6 +323,7 @@ Edit that file to send the provider's host to your Bitwarden or 1Password agent,
 git-add-project Acme GitHub you@acme.example 0xABCD1234EF567890 --ssh-key "~/.ssh/id_ed25519_acme"
 ```
 
+- You can also run `git-add-project` with no arguments and answer the questions instead. It suggests your email and name, shows what it will create, and asks you to confirm.
 - With route C, put `ssh` where the signing key goes: `git-add-project Acme GitHub you@acme.example ssh --ssh-key ...`. It shows the list from `git-signing-keys` and asks which key to use. It then finds which agent holds the key and prints it, for example `Signing through Bitwarden`.
 - Quote `~/` in `--ssh-key` so your shell does not expand it.
 - Add a display name after the key if it differs from your global one: `... 0xABCD1234EF567890 "Your Name" --ssh-key ...`.

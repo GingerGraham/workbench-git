@@ -95,6 +95,8 @@ git-add-project Acme GitHub you@acme.example ssh
 git-add-project Acme GitHub you@acme.example "ssh-ed25519 AAAAC3Nza... Acme signing"
 ```
 
+`gpg` is the GPG counterpart: `git-add-project Acme GitHub you@acme.example gpg` lists the signing keys in your keyring and asks which to use. It needs [workbench-gpg](https://github.com/GingerGraham/workbench-gpg) and a terminal. If none of the key's user IDs has the project's email, you are warned, because GitHub and GitLab would show its commits as Unverified.
+
 Then check it from inside a repository in the project, before you rely on it:
 
 ```sh
@@ -204,7 +206,7 @@ After a subkey rotation or a new key, point the project at it:
 git-update-project Acme GitHub --signing-key 0xABCD1234EF567890
 ```
 
-This rewrites the key and `gpg.format` in the profile, and the key in `projects.yml`. For an SSH key it finds the signer again, as when the project was added. Pass `ssh` instead of a key to pick from a list. For your global identity, run `git-setup-identity` again and give the new key.
+This rewrites the key and `gpg.format` in the profile, and the key in `projects.yml`. For an SSH key it finds the signer again, as when the project was added. Pass `ssh` or `gpg` instead of a key to pick from a list. For your global identity, run `git-setup-identity` again and give the new key.
 
 To change only which agent signs, for example after moving from Bitwarden's Flatpak to its native app:
 

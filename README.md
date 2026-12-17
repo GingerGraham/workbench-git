@@ -27,6 +27,7 @@ wb tools install yq                                   # the project commands nee
 git-setup-identity                                    # your name, email and default signing key
 git-add-project Personal GitHub you@example.com       # a folder and identity for personal work
 git-add-project Acme GitHub you@acme.example          # and one for a client
+git-add-project                                       # or run it bare and answer the questions
 cd ~/Projects/Acme/GitHub && git clone <url>          # clone into the folder
 git config user.email                                 # you@acme.example, inside the Acme folder
 ```

@@ -4,6 +4,47 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **`git-add-project`, `git-update-project` and `git-remove-project` ask for
+  what they need when you run them in a terminal.** Run `git-add-project` with
+  no arguments to be asked for each field, with the email and name another
+  project in the same Context uses suggested, and to confirm a summary before
+  anything is created. Give some fields and it asks only for the missing or
+  invalid ones, and for a name when none would apply. `git-update-project`
+  and `git-remove-project` with no arguments pick the project from a list, and
+  `git-update-project <context> <provider>` opens a menu of fields. Without a
+  terminal they never ask.
+- **`--email`, `--name`, `--signing-key` and `--help` on `git-add-project`**,
+  and `--help` on `git-update-project` and `git-remove-project`. The
+  positional form is unchanged.
+- **`gpg` as a project's signing key** picks a GPG key from your keyring, as
+  `ssh` picks an SSH key. It needs workbench-gpg with `gpg-pick-signing-key`.
+  A GPG key with no user ID for the project's email is warned about, because
+  GitHub and GitLab would show its commits as Unverified.
+- **`git-list-projects` has a NAME column**: the project's name, `(global)`,
+  or `✗ none` where git would refuse to commit. `git-sync-projects --status`
+  flags a project where no name applies.
+
+### Fixed
+
+- **`git-add-project` accepted a missing email.** A GPG key ID in the email
+  place became the project's email with no signing key. The email is now
+  checked, and a key ID gets a message saying the email was probably left out.
+- **Unknown options and extra arguments were taken as positional ones.**
+  `git-add-project acme github me@acme.example --name "Your Name"` stored
+  `--name` as the signing key, and every commit in the project then failed to
+  sign. Unknown options and more than five arguments are now errors.
+- **Two projects that differ only in case shared one profile silently.** The
+  second `git-add-project` is now refused, naming the first. When a profile
+  that was already there differs from what you gave, the command says which
+  values differ.
+- **`git-update-project` dropped the name when it recreated a missing
+  profile.** It now keeps it.
+- **No warning when no name applies in a project.** With no name of its own
+  and no global `user.name`, git refuses every commit there (`empty ident
+  name`). `git-add-project` now asks for a name, or in a script warns.
+
 ## [1.7.0] - 2026-12-16
 
 ### Changed
