@@ -44,7 +44,7 @@ A project can carry a signing key, and git signs commits and tags with it. If yo
 
 ### Forge CLIs that follow the folder
 
-A project can have its own `gh`, `glab`, `gt` or `fj` login. direnv switches to it when you enter the folder. [CLI contexts](docs/cli-contexts.md) explains the setup, and the opt-in to export a token.
+A project can have its own `gh`, `glab`, `gt` or `fj` login. direnv switches to it when you enter the folder. Every project also gets a generated `.envrc` that names its Context for other modules, such as [Claude Contexts](https://github.com/GingerGraham/workbench-ai/blob/main/docs/claude-contexts.md). [CLI contexts](docs/cli-contexts.md) explains the setup, and the opt-in to export a token.
 
 ### A per-project SSH key
 
