@@ -4,6 +4,8 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-17
+
 ### Added
 
 - **`git-add-project`, `git-update-project` and `git-remove-project` ask for
