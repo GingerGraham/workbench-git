@@ -4,6 +4,8 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-17
+
 ### Added
 
 - **Every project gets a generated `.envrc` that calls `use workbench_context
