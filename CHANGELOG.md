@@ -4,6 +4,15 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The `use workbench_context` link target is now a heading.** The
+  documentation site drops raw HTML, so the old hidden anchor in CLI contexts
+  was missing there and links to it failed. The section is now headed "Use
+  workbench context", and the links to it work on GitHub and on the site.
+- **The `gwt` entry in the reference lists its two forms in one cell.** The
+  site dropped the line break between them and ran the commands together.
+
 ## [1.9.0] - 2026-12-17
 
 ### Added
