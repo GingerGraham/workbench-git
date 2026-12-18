@@ -56,8 +56,6 @@ source_env_if_exists .envrc.local
 
 `use git_context` is a direnv function that workbench-git installs in `~/.config/direnv/lib/`. A project on a self-hosted forge adds the host as a last word, which also sets the host variable in the table above.
 
-<a id="use-workbench-context"></a>Every project's `.envrc` calls `use workbench_context <context>`, with or without a CLI, so other modules can follow the Context. It exports `WORKBENCH_CONTEXT` and runs the hook that each other module defines in `~/.config/direnv/lib/`. It does nothing until a module uses it; [Claude Contexts](https://github.com/GingerGraham/workbench-ai/blob/main/docs/claude-contexts.md), in workbench-ai, is the first. A project without a CLI has only the `use workbench_context` line.
-
 Put your own additions in `.envrc.local` in the same folder. workbench-git never changes it, and the generated `.envrc` loads it when it exists. direnv only asks you to trust the top `.envrc`. Once that file is allowed, whatever `.envrc.local` contains runs too, so treat it like any script you run.
 
 The config directory is per Context and per CLI, not per Provider. Two Providers under one Context that both use `gh` share one `gh` login store, which can hold several hosts.
@@ -73,6 +71,10 @@ Profiles wired before this change have the plain helper. `git-sync-projects` rew
 workbench-git runs `direnv allow` on each `.envrc` it writes, or finds already correct. The context is therefore active the first time you `cd` in. Before it does, it checks what goes into the file: the Context in lower case may use only `a-z 0-9 . _ -`, the CLI must be `gh`, `glab`, `gt` or `fj`, and a host must be a hostname with an optional `:port`.
 
 It is wiring only. You still log in yourself, with `gh auth login`, `glab auth login`, `gt auth login` or `fj auth login`.
+
+### Use workbench context
+
+Every project's `.envrc` calls `use workbench_context <context>`, with or without a CLI, so other modules can follow the Context. It exports `WORKBENCH_CONTEXT` and runs the hook that each other module defines in `~/.config/direnv/lib/`. It does nothing until a module uses it; [Claude Contexts](https://github.com/GingerGraham/workbench-ai/blob/main/docs/claude-contexts.md), in workbench-ai, is the first. A project without a CLI has only the `use workbench_context` line.
 
 ## Walkthrough
 

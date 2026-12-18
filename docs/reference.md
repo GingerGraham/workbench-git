@@ -53,7 +53,7 @@ A **worktree** is a second working folder for the same repository, checked out o
 
 | Function | Usage | What it does |
 |---|---|---|
-| `gwt` | `gwt [--local] <branch>`<br>`gwt [--local] -b <new-branch> [base]` | Checks a branch out into its own worktree, or creates a new branch there. Worktrees go in `<repository root>/.worktrees/<branch>` whatever folder you run it in. `--local` puts one in `./<branch>` instead. A `/` in a branch name becomes `-` (`feat/x` becomes `feat-x`). An existing branch must exist locally or in `origin`. With no branch, it prints its usage. |
+| `gwt` | `gwt [--local] <branch>` or `gwt [--local] -b <new-branch> [base]` | Checks a branch out into its own worktree, or creates a new branch there. Worktrees go in `<repository root>/.worktrees/<branch>` whatever folder you run it in. `--local` puts one in `./<branch>` instead. A `/` in a branch name becomes `-` (`feat/x` becomes `feat-x`). An existing branch must exist locally or in `origin`. With no branch, it prints its usage. |
 | `gwt-cd` | `gwt-cd <branch\|main>` | Changes directory to a branch's worktree. `main` or `master` goes to the main working folder of the repository, even from inside another worktree. |
 | `git-cleanup` | `git-cleanup` | Fetches with `--prune`, then force-deletes every local branch whose remote branch has gone. A branch that is checked out in a worktree can't be deleted, and the command tells you to remove the worktree first. |
 
