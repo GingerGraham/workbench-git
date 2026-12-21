@@ -4,6 +4,12 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+## [1.9.2] - 2026-12-21
+
+### Changed
+
+- check tag rulesets
+
 ## [1.9.1] - 2026-12-18
 
 ### Fixed
