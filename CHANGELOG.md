@@ -4,6 +4,12 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`gwt-cd` lists `master` in its usage line.** It has always accepted `main`
+  or `master` and goes to the repository's main working folder for either;
+  only the help text named just `main`.
+
 ## [1.9.2] - 2026-12-21
 
 ### Changed

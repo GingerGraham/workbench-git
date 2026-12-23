@@ -204,7 +204,7 @@ gwt-cd() {
         echo "Git worktree cd helper"
         echo "Change directory to the worktree for a branch."
         echo ""
-        echo "Usage: gwt-cd <branch-name|main>"
+        echo "Usage: gwt-cd <branch-name|main|master>"
         return 1
     fi
 
