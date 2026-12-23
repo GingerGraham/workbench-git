@@ -4,6 +4,8 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+## [1.9.3] - 2026-12-23
+
 ### Fixed
 
 - **`gwt-cd` lists `master` in its usage line.** It has always accepted `main`
