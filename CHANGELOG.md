@@ -4,6 +4,8 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+## [1.9.5] - 2026-12-26
+
 ### Fixed
 
 - **Project settings stay ahead of logins added to `~/.gitconfig`.**
