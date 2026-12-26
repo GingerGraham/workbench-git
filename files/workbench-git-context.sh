@@ -96,6 +96,34 @@ use_git_context() {
     esac
 }
 
+# _wb_git_projects_displaced — true when ~/.gitconfig has settings after
+# workbench-git's project block. git takes the last value, so those settings
+# beat every project profile. `gh auth login` and `gh auth setup-git` append a
+# credential helper there, and 1Password's "Edit Automatically" a signing key.
+_wb_git_projects_displaced() {
+    local config="${HOME}/.gitconfig"
+    [[ -f "${config}" ]] || return 1
+    awk '
+        $0 == "# <<< workbench git/gitconfig over <<<" { past_block = 1; next }
+        past_block && NF && $0 !~ /^[[:space:]]*[#;]/ { displaced = 1; exit }
+        END { exit (displaced ? 0 : 1) }
+    ' "${config}"
+}
+
+# _wb_git_projects_settle — put the block back at the end when it's displaced.
+# Runs as you enter a project. It costs one awk when nothing is wrong. Never
+# fails the .envrc.
+_wb_git_projects_settle() {
+    _wb_git_projects_displaced || return 0
+    command -v wb >/dev/null 2>&1 && wb files settle git </dev/null >/dev/null 2>&1
+    if _wb_git_projects_displaced; then
+        log_status "workbench-git: settings at the end of ~/.gitconfig override this project's. Check: wb files status git"
+    else
+        log_status "workbench-git: moved the project settings back to the end of ~/.gitconfig"
+    fi
+    return 0
+}
+
 # use workbench_context <context-slug>
 # Written into every generated .envrc, after any `use git_context` line and
 # before .envrc.local is sourced. Exports WORKBENCH_CONTEXT, then runs each
@@ -112,6 +140,7 @@ use_workbench_context() {
             ;;
     esac
     export WORKBENCH_CONTEXT="${ctx}"
+    _wb_git_projects_settle
     # declare -F: direnv evaluates in bash, never zsh. awk variable names
     # avoid gawk keywords (no `func`).
     hooks="$(declare -F | awk '{ print $3 }' | grep '^_wb_context_hook_' | sort)"
