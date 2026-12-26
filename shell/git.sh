@@ -3727,3 +3727,5 @@ if [[ "${WORKBENCH_GIT_CONTEXT_EXPORT_TOKEN:-false}" == "true" ]] && command -v 
     fi
     unset _gh_token
 fi
+
+# Throwaway line for the release candidate check proof. Never merged.
