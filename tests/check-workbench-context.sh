@@ -191,6 +191,105 @@ grep -q '^ERROR use workbench_context: usage' <<< "$(printf '%s\n' "${out}" | ta
     && ok "use_workbench_context refuses a slug with a space" \
     || { fail "use_workbench_context accepted 'a b'"; printf '%s\n' "${out}"; }
 
+# ── 7. Entering a project puts the project block back at the end ────────────
+MARK_START='# >>> workbench git/gitconfig over >>>'
+MARK_END='# <<< workbench git/gitconfig over <<<'
+SETTLE_HOME="${WORK}/settle-home"
+WB_BIN="${WORK}/wb-bin"
+WB_LOG="${WORK}/wb.log"
+mkdir -p "${SETTLE_HOME}" "${WB_BIN}"
+
+write_block() {
+    printf '%s\n' '[user]' '    name = Someone' "${MARK_START}" \
+        '[include]' '    path = /contexts' "${MARK_END}" > "${SETTLE_HOME}/.gitconfig"
+}
+append_login() {
+    printf '%s\n' '[credential "https://github.com"]' '    helper =' >> "${SETTLE_HOME}/.gitconfig"
+}
+# stub_wb <moves|nothing> — logs its arguments; "moves" rewrites the file as a
+# real settle would leave it, with the block last.
+stub_wb() {
+    {
+        printf '#!%s\n' "${BASH}"
+        printf 'printf "%%s\\n" "$*" >> "%s"\n' "${WB_LOG}"
+        if [[ "$1" == "moves" ]]; then
+            printf 'printf "%%s\\n" "%s" "[include]" "%s" > "%s/.gitconfig"\n' \
+                "${MARK_START}" "${MARK_END}" "${SETTLE_HOME}"
+        fi
+    } > "${WB_BIN}/wb"
+    chmod +x "${WB_BIN}/wb"
+}
+# enter_project — use_workbench_context with the stubbed HOME and wb.
+enter_project() {
+    : > "${WB_LOG}"
+    # shellcheck disable=SC2016  # the inner script is single-quoted on purpose
+    out="$(env -i HOME="${SETTLE_HOME}" PATH="${WB_BIN}:${BARE_BIN}" CONTEXT_LIB="${CONTEXT_LIB}" "${BASH}" -c '
+        log_status() { echo "STATUS $*"; }
+        log_error()  { echo "ERROR $*"; }
+        . "${CONTEXT_LIB}"
+        use_workbench_context acme
+        echo "RC $?"
+    ' 2>&1)"
+}
+# quiet_case <label> — wb isn't called and nothing is printed.
+quiet_case() {
+    enter_project
+    [[ ! -s "${WB_LOG}" && "${out}" == "RC 0" ]] \
+        && ok "settle: $1: wb not called, nothing printed" \
+        || { fail "settle: $1"; printf '%s\n' "${out}"; cat "${WB_LOG}"; }
+}
+
+stub_wb moves
+rm -f "${SETTLE_HOME}/.gitconfig"
+quiet_case "no ~/.gitconfig"
+printf '%s\n' '[user]' '    name = Someone' > "${SETTLE_HOME}/.gitconfig"
+quiet_case "no project block"
+write_block
+quiet_case "block last"
+printf '%s\n' '' '# a comment' '  ; another' >> "${SETTLE_HOME}/.gitconfig"
+quiet_case "only comments and blank lines after the block"
+
+write_block; append_login
+enter_project
+[[ "$(cat "${WB_LOG}")" == "files settle git" ]] \
+    && ok "settle: a credential section after the block: 'wb files settle git' run once" \
+    || { fail "settle: wb not called once"; cat "${WB_LOG}"; }
+grep -q '^STATUS workbench-git: moved the project settings' <<< "${out}" && grep -qx 'RC 0' <<< "${out}" \
+    && ok "settle: says the project settings were moved" \
+    || { fail "settle: no 'moved' line"; printf '%s\n' "${out}"; }
+
+stub_wb nothing
+write_block; append_login
+enter_project
+grep -q '^STATUS workbench-git: settings at the end.*wb files status git' <<< "${out}" && grep -qx 'RC 0' <<< "${out}" \
+    && ok "settle: wb changes nothing: says what to check, .envrc still succeeds" \
+    || { fail "settle: wb changes nothing"; printf '%s\n' "${out}"; }
+
+rm -f "${WB_BIN}/wb"
+write_block; append_login
+enter_project
+grep -q '^STATUS workbench-git: settings at the end' <<< "${out}" && grep -qx 'RC 0' <<< "${out}" \
+    && ok "settle: no wb: says what to check, .envrc still succeeds" \
+    || { fail "settle: no wb"; printf '%s\n' "${out}"; }
+
+# The check keys on core's end marker: a change there must not silently
+# disable it. Needs a core checkout (WORKBENCH_CORE_DIR, or next to this repo).
+CORE_LAYERS=""
+for candidate in "${WORKBENCH_CORE_DIR:-}" "${REPO_ROOT}/../workbench-core"; do
+    [[ -n "${candidate}" && -f "${candidate}/lib/files/layers.sh" ]] || continue
+    CORE_LAYERS="${candidate}/lib/files/layers.sh"
+    break
+done
+if [[ -n "${CORE_LAYERS}" ]]; then
+    # shellcheck disable=SC2016  # the inner script is single-quoted on purpose
+    core_marker="$("${BASH}" -c '. "$1"; workbench_layers_marker_end git gitconfig over' _ "${CORE_LAYERS}")"
+    [[ "${core_marker}" == "${MARK_END}" ]] && grep -qF "\$0 == \"${MARK_END}\"" "${CONTEXT_LIB}" \
+        && ok "settle: the marker checked for is the one core writes" \
+        || fail "settle: core writes '${core_marker}', the check looks for something else"
+else
+    echo "SKIP: no workbench-core checkout — the marker is not compared with core's"
+fi
+
 echo
 echo "==============================="
 echo "Total OK/FAIL checks: ${check_no}, failed: ${FAILED}"
