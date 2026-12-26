@@ -72,6 +72,8 @@ workbench-git runs `direnv allow` on each `.envrc` it writes, or finds already c
 
 It is wiring only. You still log in yourself, with `gh auth login`, `glab auth login`, `gt auth login` or `fj auth login`.
 
+`gh auth login` and `gh auth setup-git` can add their own credential helper to the end of `~/.gitconfig`, where it would override the project's. The next time you enter a project, workbench moves the project settings back to the end, so they win again.
+
 ### Use workbench context
 
 Every project's `.envrc` calls `use workbench_context <context>`, with or without a CLI, so other modules can follow the Context. It exports `WORKBENCH_CONTEXT` and runs the hook that each other module defines in `~/.config/direnv/lib/`. It does nothing until a module uses it; [Claude Contexts](https://github.com/GingerGraham/workbench-ai/blob/main/docs/claude-contexts.md), in workbench-ai, is the first. A project without a CLI has only the `use workbench_context` line.

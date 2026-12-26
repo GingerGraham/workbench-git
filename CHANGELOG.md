@@ -4,6 +4,14 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Project settings stay ahead of logins added to `~/.gitconfig`.**
+  `gh auth login`, `gh auth setup-git` and 1Password can add settings after
+  workbench-git's project block, so an IDE or script used your default login
+  or signing key in a project. Entering a project now moves the block back to
+  the end.
+
 ## [1.9.4] - 2026-12-26
 
 ### Fixed
