@@ -4,6 +4,16 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **SSH signing finds the Bitwarden Flatpak after a move from the native
+  app.** Bitwarden leaves its socket file behind when it closes, and
+  workbench-git used the native app's leftover file instead of the running
+  Flatpak's agent. It now uses the newest one. If a project was set up while
+  this was wrong, run `git-update-project <context> <provider>
+  --signing-agent auto`.
+- **SSH signing finds the Bitwarden snap's agent.**
+
 ## [1.9.3] - 2026-12-23
 
 ### Fixed
