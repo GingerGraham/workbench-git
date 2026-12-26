@@ -377,29 +377,33 @@ _git_ssh_agent_sockets() {
             if [[ "${os}" == "Darwin" ]]; then
                 printf '%s\n' "${HOME}/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock"
             fi
-            # Native app, then the Flathub Flatpak. The Flatpak's other
-            # socket, cache/com.bitwarden.desktop/s.bw, is not an SSH agent.
+            # Native app, the Flathub Flatpak, then the snap. The Flatpak's
+            # other socket, cache/com.bitwarden.desktop/s.bw, is not an SSH
+            # agent.
             printf '%s\n' "${HOME}/.bitwarden-ssh-agent.sock"
-            printf '%s\n' "${HOME}/.var/app/com.bitwarden.desktop/data/.bitwarden-ssh-agent.sock" ;;
+            printf '%s\n' "${HOME}/.var/app/com.bitwarden.desktop/data/.bitwarden-ssh-agent.sock"
+            printf '%s\n' "${HOME}/snap/bitwarden/current/.bitwarden-ssh-agent.sock" ;;
     esac
     return 0
 }
 
-# _git_ssh_agent_socket <agent> — the first candidate that exists as a
-# socket, else the first candidate. Checks the file only; asks nothing.
+# _git_ssh_agent_socket <agent> — the newest candidate that exists as a
+# socket, else the first candidate. Checks files only; asks nothing. Newest,
+# not first: Bitwarden leaves its socket file behind when it exits and
+# recreates it when it starts, so after a move from the native app to the
+# Flatpak both files exist and only the newer one answers.
 _git_ssh_agent_socket() {
-    local candidates sock first=""
+    local candidates sock first="" newest=""
     candidates="$(_git_ssh_agent_sockets "$1")"
     while IFS= read -r sock; do
         [[ -z "${sock}" ]] && continue
         [[ -z "${first}" ]] && first="${sock}"
-        if [[ -S "${sock}" ]]; then
-            printf '%s\n' "${sock}"
-            return 0
+        [[ -S "${sock}" ]] || continue
+        if [[ -z "${newest}" || "${sock}" -nt "${newest}" ]]; then
+            newest="${sock}"
         fi
     done <<< "${candidates}"
-    [[ -n "${first}" ]] && printf '%s\n' "${first}"
-    return 0
+    printf '%s\n' "${newest:-${first}}"
 }
 
 # _git_op_ssh_sign_path — where 1Password's op-ssh-sign is.
