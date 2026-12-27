@@ -192,9 +192,9 @@ run_suite() { # <shell>
         && ok "[${sh_name}] ...warning once per skipped project, and once with the count" \
         || { fail "[${sh_name}] the skipped projects were not each warned about"; show; }
     if ! grep -q 'evil' "${INCLUDES}" \
-        && [[ "$(env -i HOME="${HOME_DIR}" PATH="${PATH}" GIT_CONFIG_NOSYSTEM=1 git config --file "${INCLUDES}" --get-regexp '^includeif\.' | wc -l | tr -d ' ')" -eq 2 ]] \
+        && [[ "$(env -i HOME="${HOME_DIR}" PATH="${PATH}" GIT_CONFIG_NOSYSTEM=1 git config --file "${INCLUDES}" --get-regexp '^includeif\.' | wc -l | tr -d ' ')" -eq 4 ]] \
         && ! env -i HOME="${HOME_DIR}" PATH="${PATH}" GIT_CONFIG_NOSYSTEM=1 git config --file "${INCLUDES}" --get core.sshcommand >/dev/null 2>&1; then
-        ok "[${sh_name}] a context carrying a quote and a newline cannot add config of its own: git reads the file as two include paths"
+        ok "[${sh_name}] a context carrying a quote and a newline cannot add config of its own: git reads the file as two projects, each with a profile and a settings path"
     else
         fail "[${sh_name}] injected text reached project-includes, or git cannot parse it"; show
     fi

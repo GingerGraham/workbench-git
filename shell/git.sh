@@ -1221,6 +1221,7 @@ _wb_alias_availability --needs "yq v4 (mikefarah/yq)" --install yq \
     git-add-project \
     git-remove-project-cli \
     git-update-project \
+    git-edit-project \
     git-remove-project \
     git-sync-projects
 
@@ -1830,8 +1831,13 @@ _git_regenerate_includes() {
             continue
         fi
         profile_name=$(_git_profile_name "${context}" "${provider}")
-        printf '[includeIf "gitdir:%s/%s/%s/"]\n' "${projects_base_exp}" "${context}" "${provider}" >> "${tmp}"
-        printf '    path = ~/.config/git/profiles/%s.inc\n\n' "${profile_name}" >> "${tmp}"
+        {
+            printf '[includeIf "gitdir:%s/%s/%s/"]\n' "${projects_base_exp}" "${context}" "${provider}"
+            printf '    path = ~/.config/git/profiles/%s.inc\n' "${profile_name}"
+            # The user's own settings for the project (git-edit-project), last
+            # so they win. git skips it while it doesn't exist.
+            printf '    path = ~/.config/git/project-settings/%s.inc\n\n' "${profile_name}"
+        } >> "${tmp}"
         written=$((written + 1))
     done
 
@@ -3425,6 +3431,156 @@ Options:
 EOF
 }
 
+# ── git-edit-project ──────────────────────────────────────────────────────────
+#
+# A settings file per project that belongs to the user. project-includes lists
+# it straight after the generated profile, so its values win inside the
+# project. workbench-git creates it on the first edit, from a template of
+# comments, and never writes to it again.
+
+_git_project_settings_path() {
+    printf '%s\n' "${HOME}/.config/git/project-settings/$(_git_profile_name "$1" "$2").inc"
+}
+
+# _git_project_here — "<context>/<provider>" of the project the current
+# directory is in, or nothing and exit 1.
+_git_project_here() {
+    local manifest base here ctx prov rows
+    manifest="$(_git_manifest)"
+    [[ -f "${manifest}" ]] || return 1
+    base="$(git-projects-base)"
+    here="$(pwd -P)"
+    base="$(builtin cd -- "${base}" >/dev/null 2>&1 && pwd -P)" || return 1
+    rows="$(yq '.projects[] | [.context, .provider] | @tsv' "${manifest}" 2>/dev/null)"
+    while IFS=$'\t' read -r ctx prov; do
+        [[ -n "${ctx}" && -n "${prov}" ]] || continue
+        case "${here}/" in
+            "${base}/${ctx}/${prov}/"*) printf '%s/%s\n' "${ctx}" "${prov}"; return 0 ;;
+        esac
+    done <<< "${rows}"
+    return 1
+}
+
+# _git_editor — VISUAL, then EDITOR, then the first of nano, vim and vi: the
+# order 'wb settings edit' uses.
+_git_editor() {
+    local e
+    if [[ -n "${VISUAL:-}" ]]; then printf '%s\n' "${VISUAL}"; return 0; fi
+    if [[ -n "${EDITOR:-}" ]]; then printf '%s\n' "${EDITOR}"; return 0; fi
+    for e in nano vim vi; do
+        command -v "${e}" &>/dev/null && { printf '%s\n' "${e}"; return 0; }
+    done
+    return 1
+}
+
+_git_project_settings_template() {
+    command cat <<EOF
+# Your git settings for $1/$2. They apply only inside this project, and win
+# over your global settings and the project's profile.
+# Edit with: git-edit-project $(printf '%q %q' "$1" "$2")
+#
+# Your email, name, signing key and login belong to git-update-project.
+#
+# Examples (remove the leading '# '):
+#
+# [pull]
+# 	rebase = true
+# [commit]
+# 	template = ~/.config/git/acme-commit-template
+# [core]
+# 	hooksPath = ~/.config/git/acme-hooks
+EOF
+}
+
+# _git_project_settings_identity <file> — keys set there that the project
+# commands manage, one per line.
+_git_project_settings_identity() {
+    git config --file "$1" --name-only --list 2>/dev/null \
+        | grep -E '^(user\.(email|name|signingkey)|gpg\.format|gpg\.ssh\..*|core\.sshcommand|credential\..*)$' \
+        | sort -u
+}
+
+# git-edit-project [<context> <provider>]
+# Opens the project's own settings file in your editor, then checks it: git
+# refuses to run at all inside the project while the file has a syntax error.
+git-edit-project() {
+    case "${1:-}" in
+        -h|--help)
+            printf '%s\n' "Usage: git-edit-project [<context> <provider>]" \
+                "Opens your git settings for one project in your editor (VISUAL, EDITOR, or" \
+                "nano, vim or vi). With no arguments: the project you are in, or a list to" \
+                "pick from. For email, name, keys and logins use git-update-project."
+            return 0 ;;
+        -*) log_error "Unknown option: $1  (git-edit-project --help)"; return 1 ;;
+    esac
+    local context="${1:-}" provider="${2:-}" picked=""
+    if [[ $# -gt 2 || ( -n "${context}" && -z "${provider}" ) ]]; then
+        log_error "Usage: git-edit-project [<context> <provider>]"
+        return 1
+    fi
+    if ! _git_can_ask; then
+        log_error "git-edit-project opens an editor, which needs a terminal. The files are in ~/.config/git/project-settings/"
+        return 1
+    fi
+    _git_require_yq || return 1
+    if [[ -z "${context}" ]]; then
+        picked="$(_git_project_here)" || picked="$(_git_pick_project "Project to edit")" || return 1
+        context="${picked%%/*}"
+        provider="${picked#*/}"
+    fi
+    if ! _git_manifest_project_exists "${context}" "${provider}"; then
+        log_error "Project ${context}/${provider} not found. Use git-list-projects to review."
+        return 1
+    fi
+
+    local editor file previous before errors answer identity key
+    editor="$(_git_editor)" || { log_error "No editor found. Set EDITOR, for example: export EDITOR=nano"; return 1; }
+    file="$(_git_project_settings_path "${context}" "${provider}")"
+    mkdir -p "$(dirname "${file}")" || return 1
+    if [[ ! -e "${file}" ]]; then
+        _git_project_settings_template "${context}" "${provider}" > "${file}" || return 1
+    fi
+    # A project-includes written before this command existed doesn't list the
+    # file yet.
+    grep -qF "/project-settings/$(basename "${file}")" "$(_git_includes_file)" 2>/dev/null \
+        || _git_regenerate_includes || return 1
+
+    previous="$(mktemp)" || return 1
+    command cp "${file}" "${previous}"
+    before="$(cksum < "${file}")"
+    log_info "Editing ${context}/${provider}: ${file}"
+    while :; do
+        # The setting is split into words by sh, so EDITOR="code --wait" works.
+        # shellcheck disable=SC2016  # $1 is for the inner sh
+        command sh -c "${editor}"' "$1"' sh "${file}"
+        errors="$(git config --file "${file}" --includes --list 2>&1 >/dev/null)" && break
+        log_error "${file} has a mistake in it, and git won't run in this project until it's fixed:"
+        printf '%s\n' "${errors}" >&2
+        answer=""
+        _read_prompt "Edit again, or go back to the previous version? [E/p]: " answer || answer=p
+        case "${answer}" in
+            p|P)
+                command cat "${previous}" > "${file}"
+                command rm -f "${previous}"
+                log_info "Previous version restored"
+                return 1 ;;
+        esac
+    done
+    command rm -f "${previous}"
+
+    if [[ "$(cksum < "${file}")" == "${before}" ]]; then
+        log_info "No changes. If your editor opened in another window, set EDITOR so it waits, for example: export EDITOR=\"code --wait\""
+        return 0
+    fi
+    identity="$(_git_project_settings_identity "${file}")"
+    if [[ -n "${identity}" ]]; then
+        log_warn "These settings override what the project commands manage, which will no longer have an effect here:"
+        while IFS= read -r key; do printf '  %s\n' "${key}" >&2; done <<< "${identity}"
+        log_warn "Usually you want: git-update-project $(printf '%q %q' "${context}" "${provider}")"
+    fi
+    log_info "Saved. In effect in $(git-projects-base)/${context}/${provider}"
+}
+
 # Remove a project from config. Does NOT delete the directory or repos.
 #
 # Usage: git-remove-project [<context> <provider>]
@@ -3484,6 +3640,9 @@ git-remove-project() {
     _git_manifest_remove "${context}" "${provider}"
     _git_regenerate_includes
     _git_regenerate_envrc
+
+    local settings_path; settings_path="$(_git_project_settings_path "${context}" "${provider}")"
+    [[ -f "${settings_path}" ]] && log_info "Kept your settings file: ${settings_path}. It applies again if you add this project again; delete it if you don't want it."
 
     log_info "Done: ${context}/${provider} removed. Repos in ${project_dir} are untouched."
 }
