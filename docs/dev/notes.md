@@ -4,7 +4,9 @@ Internals and decisions that don't belong in the user pages. Nothing here is pub
 
 ## Why `attributes` and `ignore` don't live in `~/.config/git/`
 
-`~/.config/git/` is on workbench-core's `deploy[].dest` denylist (`contracts/manifest-spec.md`, "dest validation"). That is a deliberate trust boundary, not specific to this module. `core.excludesfile` and `core.attributesfile` don't have to point at `~/.config/git/` for git to honour them, so `files/gitconfig` points them at the files' engine-managed deploy location under `~/.local/share/workbench/modules/git/files/`.
+`~/.config/git/` is on workbench-core's `deploy[].dest` denylist (`contracts/manifest-spec.md`, "dest validation"). That is a deliberate trust boundary, not specific to this module. The lists are deployed under `~/.local/share/workbench/modules/git/files/` instead.
+
+Setting `core.excludesfile` or `core.attributesfile` switches off git's default file under `~/.config/git/`, so neither is set in `files/gitconfig`. Each is in a file of its own (`files/gitconfig-ignore`, `files/gitconfig-attributes`), which `files/gitconfig` includes and which `yield_to` leaves undeployed when the user has that default file (decisions log D195, Core API 1.19). git skips an include that doesn't exist.
 
 Everything else that does live under `~/.config/git/` (`projects.yml`, `project-includes`, `profiles/`) is generated at runtime by the shell functions, not by a `deploy:` entry. The denylist only constrains `deploy:` destinations, so that placement is unaffected.
 
@@ -16,7 +18,7 @@ Ansible's one-time `~/.gitconfig` templating is replaced by two gitconfig layers
 
 ## Layer order and `local.inc`
 
-`files/gitconfig-contexts` is `position: over`, so it is included at the end of `~/.gitconfig`. Inside it, `profiles/local.inc` is listed before `project-includes`. A key set in both `local.inc` and a project profile (for example `user.email`) therefore takes its value from the profile inside that project. The old README said `local.inc` "wins everywhere". That is true against `~/.gitconfig`, not against a project profile.
+`files/gitconfig-contexts` is `position: over`, so it is included at the end of `~/.gitconfig`. The defaults layer is `under`: core puts it at the top of `~/.config/git/config` when that file holds the user's settings, otherwise at the top of `~/.gitconfig`. Inside it, `profiles/local.inc` is listed before `project-includes`. A key set in both `local.inc` and a project profile (for example `user.email`) therefore takes its value from the profile inside that project. The old README said `local.inc` "wins everywhere". That is true against `~/.gitconfig`, not against a project profile.
 
 ## `gpg-resolve-signing-key`: the soft dependency, from git's side
 

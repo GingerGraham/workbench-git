@@ -13,9 +13,13 @@
 	rebase = false
 [color]
 	ui = true
-[core]
-	excludesfile = ~/.local/share/workbench/modules/git/files/ignore
-	attributesfile = ~/.local/share/workbench/modules/git/files/attributes
+# The ignore and attributes lists. Each file below is deployed only when you
+# have no ~/.config/git/ignore or ~/.config/git/attributes of your own: git
+# uses one of each, so setting ours would switch yours off. A missing file is
+# skipped by git.
+[include]
+	path = ~/.local/share/workbench/modules/git/files/gitconfig-ignore
+	path = ~/.local/share/workbench/modules/git/files/gitconfig-attributes
 # hunk as a difftool (workbench-core D139). Defined only: nothing uses it
 # until diff.tool is set to hunk — `git-use-hunk` does that per project,
 # `git-use-hunk --global` everywhere. hunk's own `difftool` command takes

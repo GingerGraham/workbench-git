@@ -147,9 +147,10 @@ This module has no overrides file. `settings.sh` is `~/.config/workbench/local/s
 | Path | Owner | Do updates touch it? |
 |---|---|---|
 | `~/.gitconfig`: your own `user.*`, `core.editor`, `diff.tool`, `merge.tool` | You, or `git-setup-identity` | Never. |
-| `~/.gitconfig`: a block at the top that includes workbench-git's defaults | workbench-git | The block is kept up to date. Everything outside it is yours and wins over the defaults. |
+| `~/.gitconfig`, or `~/.config/git/config` when that holds settings of yours: a block at the top that includes workbench-git's defaults | workbench-git | The block is kept up to date. Your own settings, in either file, win over the defaults. |
 | `~/.gitconfig`: a block at the end that includes your project identities | workbench-git | The block is kept at the end. Don't move it. `wb files status` lists both blocks. |
 | `~/.local/share/workbench/modules/git/files/ignore` and `.../attributes` | workbench-git | Replaced on every update. Don't edit them. |
+| `~/.local/share/workbench/modules/git/files/gitconfig-ignore` and `.../gitconfig-attributes` | workbench-git | Point git at the two files above. Each is left out when you have your own `~/.config/git/ignore` or `~/.config/git/attributes`. |
 | `~/.config/git/projects.yml` | You, and the project commands | Never. Created by your first `git-add-project`. |
 | `~/.config/git/project-includes` | workbench-git | Rebuilt by the project commands. Missing until your first project, and git ignores it when missing. |
 | `~/.config/git/profiles/<context>-<provider>.inc` | workbench-git creates it. You may edit it | Not rewritten by updates. `git-sync-projects` adds a missing `gpg.format`, and rewrites an SSH key's signer lines (`gpg.ssh.program`, `gpg.ssh.allowedSignersFile`, `workbench.sshSigningAgent`) from `projects.yml`; nothing else. |
@@ -167,7 +168,7 @@ This module has no overrides file. `settings.sh` is `~/.config/workbench/local/s
 
 ### What the defaults set
 
-The block at the top of `~/.gitconfig` sets these, and anything you set yourself wins:
+The defaults block sets these, and anything you set yourself wins:
 
 | Setting | Value | Why |
 |---|---|---|
@@ -178,5 +179,17 @@ The block at the top of `~/.gitconfig` sets these, and anything you set yourself
 | `core.excludesfile` | `ignore` file above | A global ignore list: editor and OS files, Python, Node, Go and Terraform build output, `.env` files, keys and certificates such as `*.pem` and `id_ed25519`, logs and temp folders. `*.tfvars` is ignored, except `*.tfvars.example`. |
 | `core.attributesfile` | `attributes` file above | Line endings: text files are LF, `.bat`, `.cmd` and `.ps1` keep CRLF, and common image and archive types are binary. |
 | `difftool.hunk` | defined only | Nothing uses it until `diff.tool` is `hunk`. See [Tools](tools.md#hunk-as-git-difftool). |
+
+git uses one global ignore file and one global attributes file. If you have your own `~/.config/git/ignore` or `~/.config/git/attributes` when workbench-git installs or first gains this behaviour, yours is used and workbench's isn't.
+
+To use workbench's list instead, run `wb files use git gitconfig-ignore` or `wb files use git gitconfig-attributes`. Yours is moved aside, and `wb files restore` puts it back.
+
+If you create `~/.config/git/ignore` after installing, point git at it yourself:
+
+```bash
+git config --global core.excludesfile ~/.config/git/ignore
+```
+
+For attributes, set `core.attributesfile` the same way.
 
 To stop using the defaults block, run `wb files policy git gitconfig skip`, or add the module with `wb add git --skip-layer gitconfig`. The block of project identities is separate (`gitconfig:over`), and stays.
