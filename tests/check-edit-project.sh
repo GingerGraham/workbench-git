@@ -126,7 +126,7 @@ YAML
     hasnt "a file that overrides nothing: no extra line" "overridden:"
     hasnt "... and no mark in the list" "(*)"
     cp "${S}" "${WORK}/plain-${SH}"
-    printf '[user]\n\tsigningkey = FEDCBA9876543210\n[commit]\n\tgpgsign = false\n[core]\n\tsshCommand = ssh -i ~/.ssh/other\n[include]\n\tpath = extra.inc\n' >> "${S}"
+    printf '[user]\n\tsigningkey = OTHERKEY\n[commit]\n\tgpgsign = false\n[core]\n\tsshCommand = ssh -i ~/.ssh/other\n[include]\n\tpath = extra.inc\n' >> "${S}"
     printf '[user]\n\tname = Someone\n' > "$(dirname "${S}")/extra.inc"
     run "-" 'git-sync-projects --status'
     has "--status lists what is overridden, included files too" "overridden: commit.gpgsign, core.sshcommand, user.name, user.signingkey (your settings: git-edit-project Acme GitHub)"
