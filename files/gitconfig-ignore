@@ -1,0 +1,4 @@
+# workbench-git's global ignore list. Don't edit: replaced on every update.
+# Not deployed when you have your own ~/.config/git/ignore.
+[core]
+	excludesfile = ~/.local/share/workbench/modules/git/files/ignore

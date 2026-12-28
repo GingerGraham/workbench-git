@@ -1,0 +1,4 @@
+# workbench-git's global attributes. Don't edit: replaced on every update.
+# Not deployed when you have your own ~/.config/git/attributes.
+[core]
+	attributesfile = ~/.local/share/workbench/modules/git/files/attributes

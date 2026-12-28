@@ -19,7 +19,7 @@ if ! command -v git &>/dev/null; then
     exit 0
 fi
 
-for f in files/gitconfig files/gitconfig-contexts; do
+for f in files/gitconfig files/gitconfig-contexts files/gitconfig-ignore files/gitconfig-attributes; do
     if git config --file "${REPO_ROOT}/${f}" --list >/dev/null 2>&1; then
         ok "${f} parses as git config"
     else
@@ -32,12 +32,22 @@ for f in files/gitconfig files/gitconfig-contexts; do
     fi
 done
 
-# The defaults layer is 'under': it must not include anything that could
-# override a user's own setting from below.
-if git config --file "${REPO_ROOT}/files/gitconfig" --get-all include.path >/dev/null 2>&1; then
-    fail "files/gitconfig includes another file — keep includes in files/gitconfig-contexts"
+# The defaults layer is 'under': the only files it may include are the
+# module's own two, which are left undeployed when the user has their own
+# ignore or attributes file.
+includes="$(git config --file "${REPO_ROOT}/files/gitconfig" --get-all include.path 2>/dev/null)"
+# shellcheck disable=SC2088  # the literal ~/ form, as written in the file
+expected="$(printf '%s\n' '~/.local/share/workbench/modules/git/files/gitconfig-ignore' \
+    '~/.local/share/workbench/modules/git/files/gitconfig-attributes')"
+if [[ "${includes}" == "${expected}" ]]; then
+    ok "files/gitconfig includes only the module's ignore and attributes settings"
 else
-    ok "files/gitconfig includes nothing"
+    fail "files/gitconfig includes something else: ${includes}"
+fi
+if git config --file "${REPO_ROOT}/files/gitconfig" --get-regexp '^core\.(excludesfile|attributesfile)$' >/dev/null 2>&1; then
+    fail "files/gitconfig sets core.excludesfile or core.attributesfile itself, which switches the user's own file off"
+else
+    ok "files/gitconfig doesn't switch off the user's own ignore or attributes file"
 fi
 
 ADOPT="${REPO_ROOT}/files/legacy/gitconfig-hook"
