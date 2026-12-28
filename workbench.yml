@@ -9,7 +9,7 @@
 version: 2
 branch: main
 
-core_api: ">=1.17 <2.0"
+core_api: ">=1.19 <2.0"
 sync:
   enabled: true
 
@@ -30,6 +30,17 @@ deploy:
     dest: ~/.local/share/workbench/modules/git/files/ignore
     mode: copy
     force: true
+  # Point git at the two lists above, unless you have your own: git reads one
+  # global ignore file and one global attributes file, and a setting switches
+  # its default (~/.config/git/ignore, ~/.config/git/attributes) off.
+  - src: files/gitconfig-ignore
+    dest: ~/.local/share/workbench/modules/git/files/gitconfig-ignore
+    mode: link
+    yield_to: [~/.config/git/ignore]
+  - src: files/gitconfig-attributes
+    dest: ~/.local/share/workbench/modules/git/files/gitconfig-attributes
+    mode: link
+    yield_to: [~/.config/git/attributes]
   - src: files/workbench-git-context.sh
     dest: ~/.config/direnv/lib/workbench-git-context.sh
     mode: copy

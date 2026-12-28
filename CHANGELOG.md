@@ -4,6 +4,16 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Your own global ignore and attributes files are used when you have them.**
+  workbench-git's defaults switched `~/.config/git/ignore` and
+  `~/.config/git/attributes` off. To use workbench's lists instead, run
+  `wb files use git gitconfig-ignore` or `gitconfig-attributes`.
+- **Settings in `~/.config/git/config` are no longer overridden** by
+  workbench-git's defaults, such as `pull.rebase`. Needs workbench-core with
+  Core API 1.19.
+
 ## [1.9.5] - 2026-12-26
 
 ### Fixed
