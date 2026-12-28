@@ -4,6 +4,15 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The project commands show when your own settings file overrides a
+  project.** `git-sync-projects --status` lists the settings as
+  `overridden`, `git-list-projects` marks them with `(*)`, and
+  `git-update-project` warns when a change has no effect. `git-edit-project`
+  now also warns about `commit.gpgsign`, `tag.gpgsign` and settings in files
+  your file includes.
+
 ## [1.10.0] - 2026-12-28
 
 ### Added

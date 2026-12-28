@@ -214,7 +214,7 @@ git-edit-project Personal GitHub    # a named project
 - The file is created the first time, with commented examples. workbench-git doesn't write to it again, except to put back your previous version when you ask.
 - It opens in `VISUAL`, then `EDITOR`, then `nano`, `vim` or `vi`. An editor that opens in its own window must be told to wait, for example `export EDITOR="code --wait"`. Quote a program path that has spaces inside the value: `export EDITOR='"/path/with spaces/editor" --wait'`.
 - A syntax error in the file stops every git command in the project, so the file is checked when the editor closes. You can edit it again or go back to the previous version.
-- Setting an email, name, key or login there gets a warning, because `git-update-project` and `git-sync-projects --status` don't see it.
+- Setting an email, name, key or login there gets a warning. Those values win over the project's own: `git-sync-projects --status` lists them as `overridden`, `git-list-projects` marks them with `(*)`, and `git-update-project` tells you when a change has no effect because of one.
 - It needs a terminal.
 
 ### git-remove-project
