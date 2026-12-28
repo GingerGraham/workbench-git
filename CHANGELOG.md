@@ -4,6 +4,8 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-28
+
 ### Added
 
 - **`git-edit-project` opens your own git settings for one project**, such as
