@@ -20,6 +20,8 @@ Ansible's one-time `~/.gitconfig` templating is replaced by two gitconfig layers
 
 `files/gitconfig-contexts` is `position: over`, so it is included at the end of `~/.gitconfig`. The defaults layer is `under`: core puts it at the top of `~/.config/git/config` when that file holds the user's settings, otherwise at the top of `~/.gitconfig`. Inside it, `profiles/local.inc` is listed before `project-includes`. A key set in both `local.inc` and a project profile (for example `user.email`) therefore takes its value from the profile inside that project. The old README said `local.inc` "wins everywhere". That is true against `~/.gitconfig`, not against a project profile.
 
+Inside a project the order is `~/.gitconfig`, `local.inc`, the profile, then `project-settings/<name>.inc` (`git-edit-project`, decisions log D196). The last value wins.
+
 ## `gpg-resolve-signing-key`: the soft dependency, from git's side
 
 `git-setup-identity`, `git-add-project` and `git-update-project --signing-key` call `gpg-resolve-signing-key` (workbench-gpg's public function for other modules) through `_git_resolve_signing_key`, only when the key is an OpenPGP key (`_git_signing_format`) and both `gpg` and that function exist. Otherwise the key is used as given. This is a soft dependency, not a `core_api:` one.

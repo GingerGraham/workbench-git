@@ -193,6 +193,30 @@ git-update-project Acme GitHub --ssh-key none
 
 `--cli` and `--cli-host` are explained in [CLI contexts](cli-contexts.md).
 
+### git-edit-project
+
+```sh
+git-edit-project [<context> <provider>]
+```
+
+Opens your own git settings for one project, for how git should behave there, such as `pull.rebase`, a commit template or a hooks path. They apply only inside the project, and win over your global settings and the project's profile.
+
+| Command | Changes | Stored in |
+|---|---|---|
+| `git-update-project` | Who you are: email, name, keys, login | `projects.yml` and the project's profile |
+| `git-edit-project` | How git behaves | `~/.config/git/project-settings/<context>-<provider>.inc`, yours |
+
+```sh
+git-edit-project                    # the project you're in, otherwise a list to pick from
+git-edit-project Personal GitHub    # a named project
+```
+
+- The file is created the first time, with commented examples. workbench-git doesn't write to it again, except to put back your previous version when you ask.
+- It opens in `VISUAL`, then `EDITOR`, then `nano`, `vim` or `vi`. An editor that opens in its own window must be told to wait, for example `export EDITOR="code --wait"`. Quote a program path that has spaces inside the value: `export EDITOR='"/path/with spaces/editor" --wait'`.
+- A syntax error in the file stops every git command in the project, so the file is checked when the editor closes. You can edit it again or go back to the previous version.
+- Setting an email, name, key or login there gets a warning, because `git-update-project` and `git-sync-projects --status` don't see it.
+- It needs a terminal.
+
 ### git-remove-project
 
 ```sh
@@ -203,7 +227,7 @@ Stops using a project. With no arguments, in a terminal, it lists your projects 
 
 It never deletes the project folder or the repositories inside it.
 
-The profile file is deleted, so anything you added to it by hand goes too. Copy it first if you want to keep it.
+The profile file is deleted, so anything you added to it by hand goes too. Keep your own settings with [git-edit-project](#git-edit-project) instead: that file stays, and applies again if you add the project again.
 
 ### git-list-projects
 
@@ -290,6 +314,8 @@ If you change `projects_base`, your existing folders and repositories stay where
 
 It is read after your `~/.gitconfig`, so it overrides your global settings. It is read just before the project profiles. A setting that a project profile also sets, such as `user.email`, still comes from the profile inside that project.
 
+For settings that belong to one project, use [git-edit-project](#git-edit-project).
+
 ## The per-project SSH key
 
 If your remotes use SSH, a project can name its own private key, so that git uses the right key for each Context:
@@ -326,6 +352,7 @@ A per-project key is one way to keep identities apart. The other is to send host
 | `~/.config/git/project-includes` | workbench-git | Rebuilt on every change. Don't edit it. Missing until the first project. |
 | `~/.config/git/profiles/<context>-<provider>.inc` | workbench-git creates it, you may edit it | Not overwritten by `git-add-project` or `git-sync-projects`. `git-sync-projects` adds a missing `gpg.format` and rewrites an SSH key's signer lines. Deleted by `git-remove-project`. |
 | `~/.config/git/profiles/local.inc` | You | Optional. Never touched. |
+| `~/.config/git/project-settings/<context>-<provider>.inc` | You | Optional. Created by `git-edit-project`. Kept by `git-remove-project`. |
 | `~/.config/git/allowed_signers` | workbench-git | The SSH signing keys of your projects, for `git log --show-signature`. Rebuilt on every change; edits are lost. Removed when no project signs with an SSH key. A file you already had there is left alone, with a warning. |
 | `<projects base>/<context>/<provider>/` | You | Created empty. Never deleted. |
 

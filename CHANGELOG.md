@@ -4,6 +4,12 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **`git-edit-project` opens your own git settings for one project**, such as
+  `pull.rebase` or a hooks path. The file is yours: updates don't rewrite it,
+  and `git-remove-project` keeps it.
+
 ## [1.9.6] - 2026-12-28
 
 ### Fixed

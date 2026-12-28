@@ -12,6 +12,7 @@ Explained in [Projects](projects.md). All need `yq` version 4 except `git-projec
 |---|---|
 | `git-add-project` | `git-add-project [<context> <provider> <email> [<signing-key>\|ssh\|gpg] [<name>]] [--email <e>] [--name <n>] [--signing-key <k\|ssh\|gpg>] [--ssh-key <path>] [--signing-agent <auto\|1password\|bitwarden\|default\|socket>] [--no-cli] [-h]` |
 | `git-update-project` | `git-update-project [<context> <provider>] [--email <e>] [--signing-key <k\|ssh\|gpg>] [--signing-agent <a>] [--name <n>] [--ssh-key <path\|none>] [--cli <gh\|glab\|gt\|fj\|none>] [--cli-host <hostname>] [-h]` |
+| `git-edit-project` | `git-edit-project [<context> <provider>]` |
 | `git-remove-project` | `git-remove-project [<context> <provider>]` |
 | `git-list-projects` | `git-list-projects` |
 | `git-sync-projects` | `git-sync-projects [--status]` |
@@ -156,6 +157,7 @@ This module has no overrides file. `settings.sh` is `~/.config/workbench/local/s
 | `~/.config/git/profiles/<context>-<provider>.inc` | workbench-git creates it. You may edit it | Not rewritten by updates. `git-sync-projects` adds a missing `gpg.format`, and rewrites an SSH key's signer lines (`gpg.ssh.program`, `gpg.ssh.allowedSignersFile`, `workbench.sshSigningAgent`) from `projects.yml`; nothing else. |
 | `~/.config/git/allowed_signers` | workbench-git | Rebuilt by the project commands from `projects.yml`: the SSH signing keys of your projects, for `git log --show-signature`. Removed when no project signs with an SSH key. A file there that workbench-git didn't write is left alone. |
 | `~/.config/git/profiles/local.inc` | You | Never. Optional. |
+| `~/.config/git/project-settings/<context>-<provider>.inc` | You | Never. Created by `git-edit-project`. |
 | `~/.config/direnv/lib/workbench-git-context.sh` | workbench-git | Replaced on every update. |
 | `~/.config/git/<cli>/<context>/`, for `gh`, `glab`, `gt` and `fj` | The CLI owns the contents | Never. |
 | `~/.local/share/workbench/modules/git/files/shims/fj` | workbench-git | Replaced on every update, and removed with the module. The `fj` command that CLI contexts put first on `PATH` inside an `fj` project. |
