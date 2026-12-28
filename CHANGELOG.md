@@ -4,6 +4,8 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+## [1.9.6] - 2026-12-28
+
 ### Fixed
 
 - **Your own global ignore and attributes files are used when you have them.**
