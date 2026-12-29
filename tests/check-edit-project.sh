@@ -121,6 +121,34 @@ YAML
     [[ "$(setting "${P}/repo" user.email)" == "you@acme.example" ]] && ok "${SH}: the profile still applies" || fail "${SH}: profile lost"
     hasnt "no identity warning for an ordinary setting" "WARN"
 
+    # What the profile says and the settings file overrides is shown.
+    run "-" 'git-sync-projects --status; git-list-projects'
+    hasnt "a file that overrides nothing: no extra line" "overridden:"
+    hasnt "... and no mark in the list" "(*)"
+    cp "${S}" "${WORK}/plain-${SH}"
+    printf '[user]\n\tsigningkey = OTHERKEY\n[commit]\n\tgpgsign = false\n[core]\n\tsshCommand = ssh -i ~/.ssh/other\n[include]\n\tpath = extra.inc\n' >> "${S}"
+    printf '[user]\n\tname = Someone\n' > "$(dirname "${S}")/extra.inc"
+    run "-" 'git-sync-projects --status'
+    has "--status lists what is overridden, included files too" "overridden: commit.gpgsign, core.sshcommand, user.name, user.signingkey (your settings: git-edit-project Acme GitHub)"
+    run "-" 'git-list-projects'
+    has "git-list-projects explains its mark" "(*) your settings file for the project"
+    hasnt "... and leaves the email unmarked" "you@acme.example (*)"
+    run "-" 'git-update-project Acme GitHub --email new@acme.example'
+    hasnt "git-update-project --email: no warning when the email isn't overridden" "Not in effect"
+    printf '[user]\n\temail = other@acme.example\n' >> "${S}"
+    run "-" 'git-update-project Acme GitHub --email you@acme.example'
+    has "git-update-project --email: warns when it is" "sets user.email, and it wins"
+    hasnt "... about the email only" "user.signingkey"
+    run "-" 'git-list-projects'
+    has "git-list-projects marks the email" "you@acme.example (*)"
+    printf '[user]\n\temail = you@acme.example\n' > "${S}"
+    run "-" 'git-sync-projects --status'
+    hasnt "the same value as the profile is not an override" "overridden:"
+    printf '[commit]\n\tgpgsign = false\n' > "${WORK}/nosign"
+    run "nosign" 'git-edit-project Acme GitHub'
+    has "git-edit-project warns about commit.gpgsign" "commit.gpgsign"
+    rm -f "$(dirname "${S}")/extra.inc"; cp "${WORK}/plain-${SH}" "${S}"
+
     cp "${S}" "${WORK}/kept-${SH}"
     run "broken" 'git-edit-project Acme GitHub' T_ANSWER=p
     [[ "${RC}" -ne 0 ]] && cmp -s "${S}" "${WORK}/kept-${SH}" && ok "${SH}: a mistake: previous version restored" || fail "${SH}: restore: rc=${RC} ${OUT}"

@@ -2560,11 +2560,15 @@ git-list-projects() {
     # width. Too wide for the terminal, each project prints as a block
     # titled <context>/<provider> (workbench-core D158).
     echo ""
+    local rows; rows="$(_git_list_projects_rows "${manifest}" "${count}")"
     if command -v workbench_table >/dev/null 2>&1; then
-        _git_list_projects_rows "${manifest}" "${count}" | workbench_table --title-columns 2
+        printf '%s\n' "${rows}" | workbench_table --title-columns 2
     else
-        _git_list_projects_rows "${manifest}" "${count}" | column -t -s "$(printf '\t')"
+        printf '%s\n' "${rows}" | column -t -s "$(printf '\t')"
     fi
+    case "${rows}" in
+        *" (*)"*) printf '\n(*) your settings file for the project sets something else: git-sync-projects --status\n' ;;
+    esac
     printf '\nProjects base: %s\n\n' "${base}"
 }
 
@@ -2575,9 +2579,10 @@ git-list-projects() {
 # NAME is the project's own user.name; "(global)" when it has none and a
 # global name exists; "✗ none" when git would refuse to commit there. A
 # profile that exists is read, since that is what git uses; otherwise
-# projects.yml.
+# projects.yml. " (*)" marks a value the project's settings file overrides.
 _git_list_projects_rows() {
     local manifest="$1" count="$2"
+    local overrides name_mark email_mark key_mark ssh_mark
     local i cli host cli_col ctx prov name name_col profile_path global_name
     global_name="$(_git_global_name)"
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "CONTEXT" "PROVIDER" "NAME" "EMAIL" "SIGNING KEY" "CLI" "SSH KEY"
@@ -2606,14 +2611,20 @@ _git_list_projects_rows() {
         else
             name_col="✗ none"
         fi
+        name_mark="" email_mark="" key_mark="" ssh_mark=""
+        overrides=" $(_git_project_overrides "${ctx}" "${prov}" | tr '\n' ' ') "
+        case "${overrides}" in *" user.name "*)       name_mark=" (*)" ;; esac
+        case "${overrides}" in *" user.email "*)      email_mark=" (*)" ;; esac
+        case "${overrides}" in *" user.signingkey "*|*" commit.gpgsign "*) key_mark=" (*)" ;; esac
+        case "${overrides}" in *" core.sshcommand "*) ssh_mark=" (*)" ;; esac
         printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
             "${ctx}" \
             "${prov}" \
-            "${name_col}" \
-            "$(yq ".projects[${i}].email"                "${manifest}")" \
-            "$(yq ".projects[${i}].signing_key // \"\""  "${manifest}" | sed 's/^$/\(none\)/')" \
+            "${name_col}${name_mark}" \
+            "$(yq ".projects[${i}].email"                "${manifest}")${email_mark}" \
+            "$(yq ".projects[${i}].signing_key // \"\""  "${manifest}" | sed 's/^$/\(none\)/')${key_mark}" \
             "${cli_col}" \
-            "$(yq ".projects[${i}].ssh_key // \"-\""    "${manifest}")"
+            "$(yq ".projects[${i}].ssh_key // \"-\""    "${manifest}")${ssh_mark}"
     done
 }
 
@@ -3197,6 +3208,14 @@ git-update-project() {
     local prev_cli prev_host prev_cli_dir cur_host cur_cli
     local new_key="" new_agent="" signing_changed=false
 
+    # What these options write, for _git_warn_overridden at the end.
+    local wrote='^$'
+    case " $* " in *" --email "*)    wrote="${wrote}"'|^user\.email$' ;; esac
+    case " $* " in *" --name "*)     wrote="${wrote}"'|^user\.name$' ;; esac
+    case " $* " in *" --signing-"*)  wrote="${wrote}"'|^user\.signingkey$|^gpg\.|gpgsign$' ;; esac
+    case " $* " in *" --ssh-key "*)  wrote="${wrote}"'|^core\.sshcommand$' ;; esac
+    case " $* " in *" --cli"*)       wrote="${wrote}"'|^credential\.' ;; esac
+
     while [[ $# -gt 0 ]]; do
         case "$1" in
             -h|--help)
@@ -3293,6 +3312,7 @@ git-update-project() {
 
     if "${updated}"; then
         _git_settle_layers
+        _git_warn_overridden "${context}" "${provider}" "${wrote}"
     else
         log_warn "No fields specified — nothing changed."
     fi
@@ -3492,12 +3512,37 @@ _git_project_settings_template() {
 EOF
 }
 
-# _git_project_settings_identity <file> — keys set there that the project
-# commands manage, one per line.
+# _git_project_settings_identity <file> — keys set there, or in a file it
+# includes, that the project commands manage, one per line.
 _git_project_settings_identity() {
-    git config --file "$1" --name-only --list 2>/dev/null \
-        | grep -E '^(user\.(email|name|signingkey)|gpg\.format|gpg\.ssh\..*|core\.sshcommand|credential\..*)$' \
+    git config --file "$1" --includes --name-only --list 2>/dev/null \
+        | grep -E '^(user\.(email|name|signingkey)|gpg\.format|gpg\.ssh\..*|(commit|tag)\.gpgsign|core\.sshcommand|credential\..*)$' \
         | sort -u
+}
+
+# _git_project_overrides <context> <provider> — the keys above whose value in
+# the project's settings file differs from its profile's, one per line.
+_git_project_overrides() {
+    local settings_file profile_file key
+    settings_file="$(_git_project_settings_path "$1" "$2")"
+    profile_file="${HOME}/.config/git/profiles/$(_git_profile_name "$1" "$2").inc"
+    [[ -f "${settings_file}" ]] || return 0
+    while IFS= read -r key; do
+        [[ -n "${key}" ]] || continue
+        [[ "$(git config --file "${settings_file}" --includes --get-all "${key}" 2>/dev/null)" \
+            == "$(git config --file "${profile_file}" --get-all "${key}" 2>/dev/null)" ]] && continue
+        printf '%s\n' "${key}"
+    done <<< "$(_git_project_settings_identity "${settings_file}")"
+    return 0
+}
+
+# _git_warn_overridden <context> <provider> <keys-regex> — after a change to
+# the profile: says so when the project's settings file still wins.
+_git_warn_overridden() {
+    local keys
+    keys="$(_git_project_overrides "$1" "$2" | grep -E "$3" | awk '{ printf "%s%s", (n++ ? ", " : ""), $0 }')"
+    [[ -n "${keys}" ]] || return 0
+    log_warn "Not in effect: your settings file for $1/$2 sets ${keys}, and it wins. To change it: git-edit-project $(printf '%q %q' "$1" "$2")"
 }
 
 # git-edit-project [<context> <provider>]
@@ -3682,7 +3727,7 @@ git-sync-projects() {
         local i
         local ctx prov profile_name project_dir profile_path dir_s prof_s
         local cli host cli_dir envrc_path cli_dir_s envrc_s auth_s ssh_key ssh_key_s signing_s
-        local adopt_hint candidate global_name
+        local adopt_hint candidate global_name overrides_s
         global_name="$(_git_global_name)"
         for (( i=0; i<count; i++ )); do
             ctx=$(yq   ".projects[${i}].context"  "${manifest}")
@@ -3712,6 +3757,10 @@ git-sync-projects() {
             signing_s=""
             [[ -f "${profile_path}" ]] && signing_s="$(_git_signing_status "${profile_path}" "${ctx}" "${prov}")"
             [[ -n "${signing_s}" ]] && printf '  %-20s %-20s  signing: %s\n' "" "" "${signing_s}"
+
+            overrides_s="$(_git_project_overrides "${ctx}" "${prov}" | awk '{ printf "%s%s", (n++ ? ", " : ""), $0 }')"
+            [[ -n "${overrides_s}" ]] && printf '  %-20s %-20s  overridden: %s (your settings: git-edit-project %s)\n' "" "" \
+                "${overrides_s}" "$(printf '%q %q' "${ctx}" "${prov}")"
 
             if [[ -n "${cli}" ]]; then
                 cli_dir="$(_git_cli_config_dir "${cli}" "${ctx}")"
