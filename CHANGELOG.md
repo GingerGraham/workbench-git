@@ -4,6 +4,8 @@ All notable changes to `workbench-git` are documented here.
 
 ## [Unreleased]
 
+## [1.10.1] - 2026-12-29
+
 ### Fixed
 
 - **The project commands show when your own settings file overrides a
